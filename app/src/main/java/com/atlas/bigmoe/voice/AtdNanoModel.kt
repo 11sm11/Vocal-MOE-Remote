@@ -19,16 +19,44 @@ import java.util.Locale
 /**
  * Preferences and on-demand model manager for ATD-Nano streaming barge-in.
  * Off by default so Voice Call and Always Listening behave identically when disabled.
+ * Supports FP32 and INT8 variants coexisting on disk for instant A/B switching.
  */
 object AtdNanoModel {
     private const val TAG = "AtdNanoModel"
     private const val PREFS = "bigmoe_voice"
     private const val KEY_BARGE_IN = "atd_nano_barge_in_enabled"
+    private const val KEY_VARIANT = "atd_nano_barge_in_variant"
     private const val DIR_NAME = "atd-nano"
-    private const val FILE_NAME = "model_fp32.onnx"
-    private const val MIN_MODEL_BYTES = 20L * 1024L * 1024L
 
-    const val MODEL_URL = "https://huggingface.co/anandh8x/ATD-Nano/resolve/main/models/model_fp32.onnx"
+    enum class Variant(
+        val id: String,
+        val label: String,
+        val fileName: String,
+        val url: String,
+        val minBytes: Long,
+        val approxMb: Int,
+    ) {
+        FP32(
+            id = "fp32",
+            label = "FP32 (33 MB, original)",
+            fileName = "model_fp32.onnx",
+            url = "https://huggingface.co/anandh8x/ATD-Nano/resolve/main/models/model_fp32.onnx",
+            minBytes = 20L * 1024L * 1024L,
+            approxMb = 33,
+        ),
+        INT8(
+            id = "int8",
+            label = "INT8 (10 MB, faster)",
+            fileName = "model_int8.onnx",
+            url = "https://github.com/11sm11/Vocal-MOE-Remote/releases/download/v1.29/atd-nano-model-int8.onnx",
+            minBytes = 5L * 1024L * 1024L,
+            approxMb = 10,
+        );
+
+        companion object {
+            fun fromId(id: String?): Variant = entries.firstOrNull { it.id == id } ?: FP32
+        }
+    }
 
     sealed interface ModelState {
         data object NotInstalled : ModelState
@@ -43,6 +71,9 @@ object AtdNanoModel {
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
+    private val _variant = MutableStateFlow(Variant.FP32)
+    val variant: StateFlow<Variant> = _variant.asStateFlow()
+
     private val _modelState = MutableStateFlow<ModelState>(ModelState.NotInstalled)
     val modelState: StateFlow<ModelState> = _modelState.asStateFlow()
 
@@ -51,30 +82,47 @@ object AtdNanoModel {
 
     fun init(ctx: Context) {
         val app = ctx.applicationContext
-        _enabled.value = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_BARGE_IN, false)
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        _enabled.value = prefs.getBoolean(KEY_BARGE_IN, false)
+        _variant.value = Variant.fromId(prefs.getString(KEY_VARIANT, null))
         refreshStatus(app)
     }
 
-    fun modelFile(ctx: Context): File =
-        File(File(ctx.applicationContext.filesDir, DIR_NAME), FILE_NAME)
+    fun modelFile(ctx: Context, variant: Variant = _variant.value): File =
+        File(File(ctx.applicationContext.filesDir, DIR_NAME), variant.fileName)
 
-    fun isInstalled(ctx: Context): Boolean {
-        val f = modelFile(ctx)
-        return f.isFile && f.length() >= MIN_MODEL_BYTES
+    fun isInstalled(ctx: Context, variant: Variant = _variant.value): Boolean {
+        val f = modelFile(ctx, variant)
+        return f.isFile && f.length() >= variant.minBytes
     }
 
-    /** True only when the user opted in AND the ONNX model is downloaded and intact. */
-    fun isReadyToMonitor(ctx: Context): Boolean = _enabled.value && isInstalled(ctx)
+    /** True only when the user opted in AND the selected ONNX variant is downloaded and intact. */
+    fun isReadyToMonitor(ctx: Context): Boolean = _enabled.value && isInstalled(ctx, _variant.value)
 
     fun refreshStatus(ctx: Context) {
         if (downloadJob?.isActive == true) return
-        val f = modelFile(ctx)
-        _modelState.value = if (f.isFile && f.length() >= MIN_MODEL_BYTES) {
+        val v = _variant.value
+        val f = modelFile(ctx, v)
+        _modelState.value = if (f.isFile && f.length() >= v.minBytes) {
             ModelState.Ready(f.length() / (1024f * 1024f))
         } else {
             ModelState.NotInstalled
         }
+    }
+
+    fun setVariant(ctx: Context, variant: Variant) {
+        if (variant == _variant.value) return
+        val app = ctx.applicationContext
+        downloadJob?.cancel()
+        downloadJob = null
+        _variant.value = variant
+        _lastAvgMs.value = null
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VARIANT, variant.id)
+            .apply()
+        BargeInMonitor.releaseEngine()
+        refreshStatus(app)
     }
 
     fun setEnabled(ctx: Context, on: Boolean) {
@@ -88,7 +136,7 @@ object AtdNanoModel {
             BargeInMonitor.releaseEngine()
             return
         }
-        if (!isInstalled(app) && downloadJob?.isActive != true) {
+        if (!isInstalled(app, _variant.value) && downloadJob?.isActive != true) {
             downloadModel(app)
         } else {
             refreshStatus(app)
@@ -102,18 +150,20 @@ object AtdNanoModel {
     fun downloadModel(ctx: Context) {
         val app = ctx.applicationContext
         if (downloadJob?.isActive == true) return
+        val v = _variant.value
         downloadJob = scope.launch {
             val dir = File(app.filesDir, DIR_NAME)
             dir.mkdirs()
-            val target = File(dir, FILE_NAME)
-            val tmp = File(dir, "$FILE_NAME.tmp")
-            _modelState.value = ModelState.Downloading("Connecting to Hugging Face…")
+            val target = File(dir, v.fileName)
+            val tmp = File(dir, "${v.fileName}.tmp")
+            val hostLabel = if (v == Variant.FP32) "Hugging Face" else "GitHub"
+            _modelState.value = ModelState.Downloading("Connecting to $hostLabel…")
             var conn: HttpURLConnection? = null
             try {
-                conn = openFollowingRedirects(MODEL_URL)
+                conn = openFollowingRedirects(v.url)
                 val code = conn.responseCode
                 if (code !in 200..299) {
-                    throw IllegalStateException("HTTP $code downloading ATD-Nano")
+                    throw IllegalStateException("HTTP $code downloading ATD-Nano ${v.name}")
                 }
                 val total = conn.contentLengthLong
                 val buf = ByteArray(64 * 1024)
@@ -133,16 +183,16 @@ object AtdNanoModel {
                                 val detail = if (total > 0L) {
                                     val totalMb = total / (1024f * 1024f)
                                     val pct = ((copied * 100L) / total).toInt().coerceIn(0, 100)
-                                    String.format(Locale.US, "Downloading ATD-Nano… %.1f / %.1f MB (%d%%)", mb, totalMb, pct)
+                                    String.format(Locale.US, "Downloading ATD-Nano %s… %.1f / %.1f MB (%d%%)", v.name, mb, totalMb, pct)
                                 } else {
-                                    String.format(Locale.US, "Downloading ATD-Nano… %.1f MB", mb)
+                                    String.format(Locale.US, "Downloading ATD-Nano %s… %.1f MB", v.name, mb)
                                 }
-                                _modelState.value = ModelState.Downloading(detail)
+                                if (_variant.value == v) _modelState.value = ModelState.Downloading(detail)
                             }
                         }
                     }
                 }
-                if (copied < MIN_MODEL_BYTES) {
+                if (copied < v.minBytes) {
                     tmp.delete()
                     throw IllegalStateException("Download incomplete ($copied bytes)")
                 }
@@ -151,12 +201,16 @@ object AtdNanoModel {
                     tmp.copyTo(target, overwrite = true)
                     tmp.delete()
                 }
-                _modelState.value = ModelState.Ready(target.length() / (1024f * 1024f))
-                Log.i(TAG, "ATD-Nano model downloaded (${target.length()} bytes)")
+                if (_variant.value == v) {
+                    _modelState.value = ModelState.Ready(target.length() / (1024f * 1024f))
+                }
+                Log.i(TAG, "ATD-Nano ${v.name} downloaded (${target.length()} bytes)")
             } catch (e: Exception) {
                 tmp.delete()
-                Log.w(TAG, "ATD-Nano download failed", e)
-                _modelState.value = ModelState.Error("Download failed: ${e.message ?: "network error"}")
+                Log.w(TAG, "ATD-Nano ${v.name} download failed", e)
+                if (_variant.value == v) {
+                    _modelState.value = ModelState.Error("Download failed: ${e.message ?: "network error"}")
+                }
             } finally {
                 conn?.disconnect()
             }
@@ -165,6 +219,7 @@ object AtdNanoModel {
 
     fun deleteModel(ctx: Context) {
         val app = ctx.applicationContext
+        val v = _variant.value
         downloadJob?.cancel()
         downloadJob = null
         BargeInMonitor.releaseEngine()
@@ -173,9 +228,9 @@ object AtdNanoModel {
             .edit()
             .putBoolean(KEY_BARGE_IN, false)
             .apply()
-        val f = modelFile(app)
+        val f = modelFile(app, v)
         if (f.exists()) f.delete()
-        File(f.parentFile, "$FILE_NAME.tmp").delete()
+        File(f.parentFile, "${v.fileName}.tmp").delete()
         _lastAvgMs.value = null
         _modelState.value = ModelState.NotInstalled
     }

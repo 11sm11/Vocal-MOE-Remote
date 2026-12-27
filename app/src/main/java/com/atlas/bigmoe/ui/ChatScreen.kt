@@ -67,6 +67,8 @@ import com.atlas.bigmoe.engine.Server
 import com.atlas.bigmoe.text.Words
 import com.atlas.bigmoe.voice.Call
 import com.atlas.bigmoe.voice.Voice
+import com.atlas.bigmoe.voice.AlwaysListening
+import com.atlas.bigmoe.voice.BargeInMonitor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -143,17 +145,41 @@ fun ChatScreen(modifier: Modifier = Modifier) {
             // The drawer is the shell: ink, its words on-shell, the open conversation's row lit.
             ModalDrawerSheet(drawerContainerColor = tokens.shell, drawerContentColor = tokens.onShell) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f)) { BrandMark() }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     FilledTonalButton(
-                        onClick = { Chat.newConversation(); scope.launch { drawer.close() } }, shape = Corner,
+                        onClick = { Chat.newConversation(); scope.launch { drawer.close() } },
+                        shape = Corner,
+                        modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.filledTonalButtonColors(containerColor = tokens.shellHi, contentColor = tokens.onShell),
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(Words.t("conversation.new"))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch { drawer.close() }
+                            Call.hangUp()
+                            BargeInMonitor.releaseEngine()
+                            Voice.stopListening()
+                            Voice.stopSpeaking()
+                            AlwaysListening.stopAndExit(ctx)
+                        },
+                        shape = Corner,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = tokens.onShell),
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Exit")
                     }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = tokens.shellHi)

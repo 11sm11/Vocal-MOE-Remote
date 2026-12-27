@@ -1,6 +1,7 @@
 package com.atlas.bigmoe.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,8 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +58,7 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
     val silenceAfter by Voice.sttSilenceAfterSec.collectAsStateWithLifecycle()
     val voxState by VoxNexusAsr.modelState.collectAsStateWithLifecycle()
     val bargeInEnabled by AtdNanoModel.enabled.collectAsStateWithLifecycle()
+    val bargeInVariant by AtdNanoModel.variant.collectAsStateWithLifecycle()
     val bargeInState by AtdNanoModel.modelState.collectAsStateWithLifecycle()
     val bargeInAvgMs by AtdNanoModel.lastAvgMs.collectAsStateWithLifecycle()
     var hfToken by remember { mutableStateOf("") }
@@ -153,8 +157,10 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
         ) { AtdNanoModel.setEnabled(ctx, it) }
         BargeInModelPanel(
             enabled = bargeInEnabled,
+            variant = bargeInVariant,
             state = bargeInState,
             avgMs = bargeInAvgMs,
+            onVariantChange = { AtdNanoModel.setVariant(ctx, it) },
             onDownload = { AtdNanoModel.downloadModel(ctx) },
             onDelete = { AtdNanoModel.deleteModel(ctx) },
         )
@@ -215,17 +221,42 @@ private fun VoxNexusModelPanel(
 @Composable
 private fun BargeInModelPanel(
     enabled: Boolean,
+    variant: AtdNanoModel.Variant,
     state: AtdNanoModel.ModelState,
     avgMs: Float?,
+    onVariantChange: (AtdNanoModel.Variant) -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Model", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(end = 8.dp))
+            Box {
+                OutlinedButton(onClick = { menuOpen = true }, shape = Corner) {
+                    Text("${variant.label}  v")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    AtdNanoModel.Variant.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                menuOpen = false
+                                onVariantChange(option)
+                            },
+                        )
+                    }
+                }
+            }
+        }
         when (state) {
             is AtdNanoModel.ModelState.Ready -> {
                 val perf = avgMs?.let { String.format(java.util.Locale.US, " · avg %.0f ms / 320 ms chunk", it) } ?: ""
                 Text(
-                    String.format(java.util.Locale.US, "ATD-Nano ready (%.1f MB on-device)%s.", state.sizeMb, perf),
+                    String.format(java.util.Locale.US, "ATD-Nano %s ready (%.1f MB on-device)%s.", variant.name, state.sizeMb, perf),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -233,15 +264,16 @@ private fun BargeInModelPanel(
                     onClick = onDelete,
                     shape = Corner,
                     modifier = Modifier.padding(top = 4.dp),
-                ) { Text("Remove model") }
+                ) { Text("Remove ${variant.name} model") }
             }
             is AtdNanoModel.ModelState.Downloading -> {
                 Text(state.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             is AtdNanoModel.ModelState.NotInstalled, is AtdNanoModel.ModelState.Error -> {
                 if (enabled || state is AtdNanoModel.ModelState.Error) {
+                    val src = if (variant == AtdNanoModel.Variant.FP32) "Hugging Face" else "GitHub"
                     val msg = if (state is AtdNanoModel.ModelState.Error) state.message else
-                        "Model not installed (~33 MB FP32 ONNX). Download from Hugging Face to enable barge-in."
+                        "Model not installed (~${variant.approxMb} MB ${variant.name} ONNX). Download from $src to enable barge-in."
                     Text(
                         msg,
                         fontSize = 12.sp,
@@ -251,7 +283,7 @@ private fun BargeInModelPanel(
                         onClick = onDownload,
                         shape = Corner,
                         modifier = Modifier.padding(top = 4.dp),
-                    ) { Text("Download ATD-Nano") }
+                    ) { Text("Download ${variant.name}") }
                 }
             }
         }

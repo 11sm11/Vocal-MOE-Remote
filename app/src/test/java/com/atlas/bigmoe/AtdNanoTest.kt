@@ -192,4 +192,14 @@ class AtdNanoTest {
         val t2 = decoder.stepLogits(takenLogits, playing = true)
         assertEquals(true, t2.stopPlayback)
     }
+
+    @Test
+    fun modelVariantsMapCleanlyAndHaveDistinctFiles() {
+        assertEquals(com.atlas.bigmoe.voice.AtdNanoModel.Variant.FP32, com.atlas.bigmoe.voice.AtdNanoModel.Variant.fromId(null))
+        assertEquals(com.atlas.bigmoe.voice.AtdNanoModel.Variant.FP32, com.atlas.bigmoe.voice.AtdNanoModel.Variant.fromId("unknown"))
+        assertEquals(com.atlas.bigmoe.voice.AtdNanoModel.Variant.FP32, com.atlas.bigmoe.voice.AtdNanoModel.Variant.fromId("fp32"))
+        assertEquals(com.atlas.bigmoe.voice.AtdNanoModel.Variant.INT8, com.atlas.bigmoe.voice.AtdNanoModel.Variant.fromId("int8"))
+        assertEquals("model_fp32.onnx", com.atlas.bigmoe.voice.AtdNanoModel.Variant.FP32.fileName)
+        assertEquals("model_int8.onnx", com.atlas.bigmoe.voice.AtdNanoModel.Variant.INT8.fileName)
+    }
 }
