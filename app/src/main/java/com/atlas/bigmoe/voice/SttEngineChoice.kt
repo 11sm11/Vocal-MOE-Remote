@@ -129,21 +129,44 @@ internal class VoxNexusEndpointTracker(
     }
 }
 
-/** Listening floor (seconds) for every STT listener: never ends the listen before this. Default 5 s, range 0..30 s. */
-internal const val STT_LISTEN_FLOOR_DEFAULT_SEC = 5
-internal const val STT_LISTEN_FLOOR_MIN_SEC = 0
-internal const val STT_LISTEN_FLOOR_MAX_SEC = 30
+/** Step size (milliseconds) for Listening floor and Silence after adjusters: 0.25 s (250 ms). */
+internal const val STT_TIMING_STEP_MS = 250
 
-/** Silence after (seconds) for every STT listener: silence after the floor before the listen ends. Default 5 s, range 1..15 s. */
-internal const val STT_SILENCE_AFTER_DEFAULT_SEC = 5
-internal const val STT_SILENCE_AFTER_MIN_SEC = 1
-internal const val STT_SILENCE_AFTER_MAX_SEC = 15
+/** Listening floor (ms) for every STT listener: never ends the listen before this. Default 5 s, range 0..30 s in 0.25 s steps. */
+internal const val STT_LISTEN_FLOOR_DEFAULT_MS = 5_000
+internal const val STT_LISTEN_FLOOR_MIN_MS = 0
+internal const val STT_LISTEN_FLOOR_MAX_MS = 30_000
 
-internal fun clampSttListenFloorSec(sec: Int): Int =
-    sec.coerceIn(STT_LISTEN_FLOOR_MIN_SEC, STT_LISTEN_FLOOR_MAX_SEC)
+/** Silence after (ms) for every STT listener: silence after the floor before the listen ends. Default 5 s, range 1..15 s in 0.25 s steps. */
+internal const val STT_SILENCE_AFTER_DEFAULT_MS = 5_000
+internal const val STT_SILENCE_AFTER_MIN_MS = 1_000
+internal const val STT_SILENCE_AFTER_MAX_MS = 15_000
 
-internal fun clampSttSilenceAfterSec(sec: Int): Int =
-    sec.coerceIn(STT_SILENCE_AFTER_MIN_SEC, STT_SILENCE_AFTER_MAX_SEC)
+private fun snapAndClampMs(ms: Int, minMs: Int, maxMs: Int): Int {
+    if (ms <= minMs) return minMs
+    if (ms >= maxMs) return maxMs
+    val snapped = ((ms + STT_TIMING_STEP_MS / 2) / STT_TIMING_STEP_MS) * STT_TIMING_STEP_MS
+    return snapped.coerceIn(minMs, maxMs)
+}
 
-/** Shows a setting's seconds, e.g. "5s", or "0s (off)" when the listening floor is 0. */
-internal fun sttSecondsLabel(sec: Int): String = if (sec <= 0) "0s (off)" else "${sec}s"
+internal fun clampSttListenFloorMs(ms: Int): Int =
+    snapAndClampMs(ms, STT_LISTEN_FLOOR_MIN_MS, STT_LISTEN_FLOOR_MAX_MS)
+
+internal fun clampSttSilenceAfterMs(ms: Int): Int =
+    snapAndClampMs(ms, STT_SILENCE_AFTER_MIN_MS, STT_SILENCE_AFTER_MAX_MS)
+
+/** Shows a setting's duration cleanly in seconds (e.g. "0s (off)", "2s", "2.25s", "2.5s", "2.75s") with no float drift. */
+internal fun sttSecondsLabel(ms: Int): String {
+    if (ms <= 0) return "0s (off)"
+    val whole = ms / 1_000
+    val rem = ms % 1_000
+    return when {
+        rem == 0 -> "${whole}s"
+        rem % 100 == 0 -> "${whole}.${rem / 100}s"
+        else -> {
+            val hundredths = rem / 10
+            val padded = if (hundredths < 10) "0$hundredths" else "$hundredths"
+            "${whole}.${padded}s"
+        }
+    }
+}

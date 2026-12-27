@@ -1,9 +1,10 @@
 package com.atlas.bigmoe
 
-import com.atlas.bigmoe.voice.STT_LISTEN_FLOOR_DEFAULT_SEC
-import com.atlas.bigmoe.voice.STT_SILENCE_AFTER_DEFAULT_SEC
-import com.atlas.bigmoe.voice.clampSttListenFloorSec
-import com.atlas.bigmoe.voice.clampSttSilenceAfterSec
+import com.atlas.bigmoe.voice.STT_LISTEN_FLOOR_DEFAULT_MS
+import com.atlas.bigmoe.voice.STT_SILENCE_AFTER_DEFAULT_MS
+import com.atlas.bigmoe.voice.STT_TIMING_STEP_MS
+import com.atlas.bigmoe.voice.clampSttListenFloorMs
+import com.atlas.bigmoe.voice.clampSttSilenceAfterMs
 import com.atlas.bigmoe.voice.sttSecondsLabel
 import com.atlas.bigmoe.voice.Voice
 import com.atlas.bigmoe.voice.VoxNexusEndpointTracker
@@ -153,21 +154,31 @@ class SttEngineChoiceTest {
 
     @Test
     fun listenTimingSettingsHaveDefaultsAndClampToTheirRanges() {
-        assertEquals(5, STT_LISTEN_FLOOR_DEFAULT_SEC)
-        assertEquals(5, STT_SILENCE_AFTER_DEFAULT_SEC)
-        assertEquals(5, clampSttListenFloorSec(5))
-        assertEquals(0, clampSttListenFloorSec(0))
-        assertEquals(0, clampSttListenFloorSec(-3))
-        assertEquals(30, clampSttListenFloorSec(30))
-        assertEquals(30, clampSttListenFloorSec(45))
-        assertEquals(5, clampSttSilenceAfterSec(5))
-        assertEquals(1, clampSttSilenceAfterSec(1))
-        assertEquals(1, clampSttSilenceAfterSec(0))
-        assertEquals(1, clampSttSilenceAfterSec(-2))
-        assertEquals(15, clampSttSilenceAfterSec(15))
-        assertEquals(15, clampSttSilenceAfterSec(60))
-        assertEquals("5s", sttSecondsLabel(5))
+        assertEquals(250, STT_TIMING_STEP_MS)
+        assertEquals(5_000, STT_LISTEN_FLOOR_DEFAULT_MS)
+        assertEquals(5_000, STT_SILENCE_AFTER_DEFAULT_MS)
+        assertEquals(5_000, clampSttListenFloorMs(5_000))
+        assertEquals(2_250, clampSttListenFloorMs(2_250))
+        assertEquals(2_250, clampSttListenFloorMs(2_200))
+        assertEquals(2_500, clampSttListenFloorMs(2_400))
+        assertEquals(0, clampSttListenFloorMs(0))
+        assertEquals(0, clampSttListenFloorMs(-3_000))
+        assertEquals(30_000, clampSttListenFloorMs(30_000))
+        assertEquals(30_000, clampSttListenFloorMs(45_000))
+        assertEquals(5_000, clampSttSilenceAfterMs(5_000))
+        assertEquals(1_250, clampSttSilenceAfterMs(1_250))
+        assertEquals(1_000, clampSttSilenceAfterMs(1_000))
+        assertEquals(1_000, clampSttSilenceAfterMs(0))
+        assertEquals(1_000, clampSttSilenceAfterMs(-2_000))
+        assertEquals(15_000, clampSttSilenceAfterMs(15_000))
+        assertEquals(15_000, clampSttSilenceAfterMs(60_000))
         assertEquals("0s (off)", sttSecondsLabel(0))
+        assertEquals("0.25s", sttSecondsLabel(250))
+        assertEquals("2s", sttSecondsLabel(2_000))
+        assertEquals("2.25s", sttSecondsLabel(2_250))
+        assertEquals("2.5s", sttSecondsLabel(2_500))
+        assertEquals("2.75s", sttSecondsLabel(2_750))
+        assertEquals("5s", sttSecondsLabel(5_000))
     }
 
     @Test
@@ -202,8 +213,8 @@ class SttEngineChoiceTest {
     fun endpointTrackerSettingsRangesReachTheTracker() {
         // Max floor 30 s with min silence 1 s: ends at 31 s.
         val t = VoxNexusEndpointTracker(
-            minListenMs = clampSttListenFloorSec(99) * 1_000L,
-            postSpeechSilenceMs = clampSttSilenceAfterSec(0) * 1_000L,
+            minListenMs = clampSttListenFloorMs(99_000).toLong(),
+            postSpeechSilenceMs = clampSttSilenceAfterMs(0).toLong(),
         )
         assertEquals(C, feed(t, 1_000L, vad = true, text = "Hello", step = 1_000L))
         assertEquals(C, feed(t, 29_900L, vad = false, text = "Hello.", step = 100L)) // 30.9 s

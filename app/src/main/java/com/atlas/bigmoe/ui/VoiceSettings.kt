@@ -54,8 +54,8 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
     val stt by Voice.sttEngine.collectAsStateWithLifecycle()
     val stream by Voice.streamOutput.collectAsStateWithLifecycle()
     val btMic by Voice.btMic.collectAsStateWithLifecycle()
-    val listenFloor by Voice.sttListenFloorSec.collectAsStateWithLifecycle()
-    val silenceAfter by Voice.sttSilenceAfterSec.collectAsStateWithLifecycle()
+    val listenFloor by Voice.sttListenFloorMs.collectAsStateWithLifecycle()
+    val silenceAfter by Voice.sttSilenceAfterMs.collectAsStateWithLifecycle()
     val voxState by VoxNexusAsr.modelState.collectAsStateWithLifecycle()
     val bargeInEnabled by AtdNanoModel.enabled.collectAsStateWithLifecycle()
     val bargeInVariant by AtdNanoModel.variant.collectAsStateWithLifecycle()
@@ -135,16 +135,18 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
             "Listening floor",
             "Keeps listening at least this long, whatever you say. Applies to Android default, Whisper and VoxNexus.",
             listenFloor,
-            com.atlas.bigmoe.voice.STT_LISTEN_FLOOR_MIN_SEC,
-            com.atlas.bigmoe.voice.STT_LISTEN_FLOOR_MAX_SEC,
-        ) { Voice.setSttListenFloorSec(ctx, it) }
+            com.atlas.bigmoe.voice.STT_LISTEN_FLOOR_MIN_MS,
+            com.atlas.bigmoe.voice.STT_LISTEN_FLOOR_MAX_MS,
+            com.atlas.bigmoe.voice.STT_TIMING_STEP_MS,
+        ) { Voice.setSttListenFloorMs(ctx, it) }
         SecondsStepper(
             "Silence after",
             "After the floor, ends the listen once it has been quiet this long. Applies to Android default, Whisper and VoxNexus.",
             silenceAfter,
-            com.atlas.bigmoe.voice.STT_SILENCE_AFTER_MIN_SEC,
-            com.atlas.bigmoe.voice.STT_SILENCE_AFTER_MAX_SEC,
-        ) { Voice.setSttSilenceAfterSec(ctx, it) }
+            com.atlas.bigmoe.voice.STT_SILENCE_AFTER_MIN_MS,
+            com.atlas.bigmoe.voice.STT_SILENCE_AFTER_MAX_MS,
+            com.atlas.bigmoe.voice.STT_TIMING_STEP_MS,
+        ) { Voice.setSttSilenceAfterMs(ctx, it) }
         SwitchRow(
             "Use Bluetooth headset mic",
             "Listen through a connected Bluetooth headset's microphone. With none connected, the phone's microphone is used.",
@@ -463,17 +465,25 @@ fun AlwaysListeningSection(open: Boolean, onToggle: () -> Unit) {
     }
 }
 
-/** A seconds setting with minus and plus buttons, showing its current value (e.g. "5s", "0s (off)"). */
+/** A duration setting (in ms) with minus and plus buttons stepping by [stepMs], e.g. "2.25s", "2.5s", "0s (off)". */
 @Composable
-private fun SecondsStepper(label: String, description: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
+private fun SecondsStepper(
+    label: String,
+    description: String,
+    valueMs: Int,
+    minMs: Int,
+    maxMs: Int,
+    stepMs: Int,
+    onChange: (Int) -> Unit,
+) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("$label (${com.atlas.bigmoe.voice.sttSecondsLabel(value)})", fontSize = 15.sp)
+            Text("$label (${com.atlas.bigmoe.voice.sttSecondsLabel(valueMs)})", fontSize = 15.sp)
             Text(description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        OutlinedButton(onClick = { onChange(value - 1) }, enabled = value > min, shape = Corner) { Text("−") }
+        OutlinedButton(onClick = { onChange(valueMs - stepMs) }, enabled = valueMs > minMs, shape = Corner) { Text("−") }
         Spacer(Modifier.width(4.dp))
-        OutlinedButton(onClick = { onChange(value + 1) }, enabled = value < max, shape = Corner) { Text("+") }
+        OutlinedButton(onClick = { onChange(valueMs + stepMs) }, enabled = valueMs < maxMs, shape = Corner) { Text("+") }
     }
 }
 

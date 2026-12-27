@@ -241,8 +241,8 @@ object VoxNexusAsr {
                 val buf = ShortArray(CHUNK_SAMPLES)
                 val metrics = DoubleArray(11)
                 val tracker = VoxNexusEndpointTracker(
-                    minListenMs = Voice.sttListenFloorSec.value * 1_000L,
-                    postSpeechSilenceMs = Voice.sttSilenceAfterSec.value * 1_000L,
+                    minListenMs = Voice.sttListenFloorMs.value.toLong(),
+                    postSpeechSilenceMs = Voice.sttSilenceAfterMs.value.toLong(),
                 )
                 var lastEndpointCount = 0
                 var decision = VoxNexusEndpointTracker.Decision.CONTINUE
