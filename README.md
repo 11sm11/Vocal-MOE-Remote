@@ -7,8 +7,9 @@ phone: the phone talks to the Vocal MOE server over your local network.
 
 ## Features
 
-- **Chat layout like Vocal MOE:** a conversation drawer with search, rename and delete, the
-  transcript in the middle, and a composer at the bottom with the voice controls.
+- **Chat layout like Vocal MOE:** a conversation drawer with **New conversation**, **Exit** (cleanly
+  stops voice, calls and Always Listening), search, rename and delete, the transcript in the middle,
+  and a composer at the bottom with the voice controls.
 - **Download PDF:** each conversation's three-dot menu in the conversations drawer has
   **Download PDF**, next to Rename and Delete. It saves a formatted PDF of that conversation to the
   phone's **Downloads** folder.
@@ -20,13 +21,21 @@ phone: the phone talks to the Vocal MOE server over your local network.
   - Speech input through the phone's `SpeechRecognizer`, **Whisper** (`org.woheller69.whisper`), or
     **VoxNexus**. The English VoxNexus model is not bundled: get it with **Download** or
     **Import .zip**. Once it is on the phone, VoxNexus recognition works offline.
-  - **Listening floor** (default 5 s, 0 to 30 s) and **Silence after** (default 5 s, 1 to 15 s) in
-    Settings > Input/Output Audio, for tap-to-talk, Call mode and Always Listening.
+  - **Listening floor** (default 5 s, 0 to 30 s, in 0.25 s steps) and **Silence after** (default 5 s,
+    1 to 15 s, in 0.25 s steps) in Settings > Input/Output Audio, for tap-to-talk, Call mode and
+    Always Listening.
+  - Stage directions wrapped in curly braces (`{...}`) are shown in the chat transcript but skipped
+    by spoken TTS output.
   - **Speak again:** every finished AI answer has a speaker icon next to Copy. Tap it to hear that
     answer read aloud, even when spoken replies are turned off.
   - **Stream voice output** (on by default) reads each sentence while the reply is still being written.
   - **Use Bluetooth headset mic** (on by default) listens through a connected headset's microphone.
   - **Call mode:** hands-free voice turns; a few silent turns in a row end the call.
+  - **Barge-in (ATD-Nano, opt-in):** in **Settings > Input/Output Audio**, turn on on-device
+    streaming barge-in (off by default) to interrupt spoken replies mid-sentence in Call mode and
+    Always Listening. Choose between the **FP32 (33 MB, original)** and **INT8 (10 MB, faster)**
+    ONNX models (downloaded on demand; both stay on disk for quick switching) and view rolling
+    per-chunk inference latency.
 - **System prompt and saved personalities:** tap the **ⓘ** button in the chat's top bar to edit the
   system prompt for the open conversation or a new chat. Leave it empty for none.
   - **Save preset** stores the current prompt under a name; saving under an existing name overwrites it.
@@ -95,8 +104,8 @@ AES-GCM key held by Android Keystore.
 
 ## Download
 
-Download the latest APK, [`Vocal-MOE-Remote-v1.24.apk`](https://github.com/11sm11/Vocal-MOE-Remote/releases/download/v1.24/Vocal-MOE-Remote-v1.24.apk),
-from the [Releases](../../releases) page ([v1.24](https://github.com/11sm11/Vocal-MOE-Remote/releases/tag/v1.24)) and open it on your phone. Android may ask
+Download the latest APK, [`Vocal-MOE-Remote-v1.30.apk`](https://github.com/11sm11/Vocal-MOE-Remote/releases/download/v1.30/Vocal-MOE-Remote-v1.30.apk),
+from the [Releases](../../releases) page ([v1.30](https://github.com/11sm11/Vocal-MOE-Remote/releases/tag/v1.30)) and open it on your phone. Android may ask
 you to allow installs from the app you downloaded it with.
 
 ## Build from source
@@ -123,3 +132,4 @@ The GitHub Actions workflow `.github/workflows/build-apk.yml` builds the debug A
 
 The chat and voice code is ported from BigMoeOnEdge / DarkProof Intelligence (Apache License 2.0).
 The bundled fonts (Onest, JetBrains Mono, Doto) are under the SIL Open Font License: `app/licenses/`.
+Opt-in barge-in uses ATD-Nano (Apache License 2.0) with the frozen Smart Turn v3 audio encoder (BSD-2-Clause).
