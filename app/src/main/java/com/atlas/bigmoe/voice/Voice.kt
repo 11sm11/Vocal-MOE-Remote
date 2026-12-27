@@ -142,6 +142,7 @@ object Voice {
     // needs replies read aloud to be on, nor ends a turn for call mode.
     private var againId = ""
     @Volatile private var lastUtterance = ""
+    @Volatile private var speakEpoch = 0L
     // DarkProof voice: streamed output. The last chunk queued while the reply was still being written, and whether it has been read.
     private val utterLock = Any()
     private var lastStreamId = ""
@@ -420,6 +421,7 @@ object Voice {
 
     private fun releaseTts() {
         ttsGen++
+        speakEpoch++
         tts?.let {
             runCatching { it.stop() }
             runCatching { it.shutdown() }
@@ -454,13 +456,28 @@ object Voice {
         }
         created.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             // Always Listening wake cue and voice test: their own utterances, kept out of [speaking] and the turn tracking.
-            override fun onStart(utteranceId: String?) { if (!isCueOrTest(utteranceId)) _speaking.value = true }
+            override fun onStart(utteranceId: String?) {
+                if (isCueOrTest(utteranceId) || isStaleUtterance(utteranceId)) return
+                _speaking.value = true
+            }
             // DarkProof voice: the last chunk read (or failed) ends the turn, for call mode.
-            override fun onDone(utteranceId: String?) { if (!cueOrTestEnded(utteranceId)) utteranceEnded(utteranceId) }
+            override fun onDone(utteranceId: String?) {
+                if (cueOrTestEnded(utteranceId) || isStaleUtterance(utteranceId)) return
+                utteranceEnded(utteranceId)
+            }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) { if (!cueOrTestEnded(utteranceId)) utteranceEnded(utteranceId) }
-            override fun onError(utteranceId: String?, errorCode: Int) { if (!cueOrTestEnded(utteranceId)) utteranceEnded(utteranceId) }
-            override fun onStop(utteranceId: String?, interrupted: Boolean) { if (!cueOrTestEnded(utteranceId)) _speaking.value = false }
+            override fun onError(utteranceId: String?) {
+                if (cueOrTestEnded(utteranceId) || isStaleUtterance(utteranceId)) return
+                utteranceEnded(utteranceId)
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                if (cueOrTestEnded(utteranceId) || isStaleUtterance(utteranceId)) return
+                utteranceEnded(utteranceId)
+            }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                if (cueOrTestEnded(utteranceId) || isStaleUtterance(utteranceId)) return
+                _speaking.value = false
+            }
         })
         tts = created
     }
@@ -476,6 +493,15 @@ object Voice {
     private fun isCue(id: String?): Boolean = id != null && id.startsWith(CUE_PREFIX)
     private fun isTest(id: String?): Boolean = id != null && id.startsWith(TEST_PREFIX)
     private fun isCueOrTest(id: String?): Boolean = isCue(id) || isTest(id)
+
+    /** True if [id] belongs to an earlier [speakEpoch] (halted/flushed turn) and its callback must be ignored. */
+    private fun isStaleUtterance(id: String?): Boolean {
+        if (id == null || !id.startsWith("e")) return false
+        val dash = id.indexOf('-')
+        if (dash <= 1) return false
+        val ep = id.substring(1, dash).toLongOrNull() ?: return false
+        return ep < speakEpoch
+    }
 
     /** A cue or test utterance ended, failed or was stopped: wakes cue waiters / clears test state. True when handled. */
     private fun cueOrTestEnded(id: String?): Boolean {
@@ -651,10 +677,14 @@ object Voice {
             ensureTts()
             return
         }
-        if (!append) t.stop()
+        if (!append) {
+            speakEpoch++
+            t.stop()
+        }
+        val epoch = speakEpoch
         val stamp = System.currentTimeMillis()
         chunks.forEachIndexed { i, chunk ->
-            val id = "darkproof-$stamp-$i"
+            val id = "e$epoch-$stamp-$i"
             if (i == chunks.lastIndex) {
                 if (manual) againId = id
                 else if (last) lastUtterance = id else synchronized(utterLock) { lastStreamId = id; streamPlayed = false }
@@ -680,6 +710,7 @@ object Voice {
 
     /** Silence now, and the queue cleared. */
     fun stopSpeaking() {
+        speakEpoch++
         pending?.cancel()
         waiting = emptyList()
         waitingFinal = true

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,6 +32,8 @@ internal object BargeInMonitor {
     private const val TAG = "BargeInMonitor"
     private const val SAMPLE_RATE = AtdNanoFeatures.SR
     private const val CHUNK_SAMPLES = AtdNanoFeatures.TICK_SAMPLES // 5,120 samples = 320 ms
+    private const val MAX_MIC_ATTEMPTS = 3
+    private const val MIC_RETRY_DELAY_MS = 250L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val engineLock = Any()
@@ -40,11 +43,14 @@ internal object BargeInMonitor {
     @Volatile
     private var activeJob: Job? = null
     @Volatile
+    private var activeTriggered: Boolean = false
+    @Volatile
     private var sessionToken: Long = 0L
 
     /**
-     * Starts monitoring mic PCM during TTS playback. Returns false immediately without touching
-     * the microphone or ONNX if barge-in is off, model is missing, or RECORD_AUDIO is not granted.
+     * Starts monitoring mic PCM during TTS playback. Idempotent if already actively monitoring.
+     * Returns false immediately without touching the microphone or ONNX if barge-in is off,
+     * model is missing, or RECORD_AUDIO is not granted.
      */
     fun start(ctx: Context, onBargeIn: () -> Unit): Boolean {
         val app = ctx.applicationContext
@@ -52,106 +58,135 @@ internal object BargeInMonitor {
         if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return false
         }
+        if (activeJob?.isActive == true && !activeTriggered) {
+            return true
+        }
 
         val token = ++sessionToken
+        activeTriggered = false
         activeJob?.cancel()
         val modelPath = AtdNanoModel.modelFile(app).absolutePath
 
         activeJob = scope.launch {
-            var recorder: AudioRecord? = null
-            var aec: AcousticEchoCanceler? = null
-            var ns: NoiseSuppressor? = null
             var triggered = false
             try {
-                val minBuf = AudioRecord.getMinBufferSize(
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                )
-                val bufBytes = max(minBuf, CHUNK_SAMPLES * 2 * 4)
-                val rec = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufBytes,
-                )
-                if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                    Log.w(TAG, "AudioRecord failed to initialize for barge-in")
-                    runCatching { rec.release() }
-                    return@launch
-                }
-                recorder = rec
-
-                if (AcousticEchoCanceler.isAvailable()) {
-                    aec = runCatching {
-                        AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
-                    }.getOrNull()
-                }
-                if (NoiseSuppressor.isAvailable()) {
-                    ns = runCatching {
-                        NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
-                    }.getOrNull()
-                }
-
                 val eng = getOrCreateEngine(modelPath)
                 if (!isActive || token != sessionToken) return@launch
-                eng.reset()
 
-                rec.startRecording()
                 val chunk = ShortArray(CHUNK_SAMPLES)
-                var ticks = 0
-                var sumTotalMs = 0f
-                var sumInferMs = 0f
-
-                while (isActive && token == sessionToken) {
-                    var offset = 0
-                    while (offset < CHUNK_SAMPLES && isActive && token == sessionToken) {
-                        val n = rec.read(chunk, offset, CHUNK_SAMPLES - offset)
-                        if (n <= 0) break
-                        offset += n
-                    }
-                    if (offset < CHUNK_SAMPLES || !isActive || token != sessionToken) break
-
-                    val res = synchronized(engineLock) {
-                        if (engine !== eng) return@launch
-                        eng.step(chunk, assistantPlaying = true)
-                    }
-                    ticks++
-                    sumTotalMs += res.totalMs
-                    sumInferMs += res.inferMs
-                    if (ticks % 4 == 0 || res.stopPlayback) {
-                        val avgTotal = sumTotalMs / ticks
-                        val avgInfer = sumInferMs / ticks
-                        AtdNanoModel.reportAvgMs(avgTotal)
-                        Log.d(
-                            TAG,
-                            String.format(
-                                Locale.US,
-                                "tick=%d total=%.1fms (ort=%.1fms) idx=%d stop=%b",
-                                ticks, avgTotal, avgInfer, res.decIdx, res.stopPlayback,
-                            ),
+                for (attempt in 1..MAX_MIC_ATTEMPTS) {
+                    if (!isActive || token != sessionToken) break
+                    var recorder: AudioRecord? = null
+                    var aec: AcousticEchoCanceler? = null
+                    var ns: NoiseSuppressor? = null
+                    var retryMic = false
+                    try {
+                        val minBuf = AudioRecord.getMinBufferSize(
+                            SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
                         )
+                        val bufBytes = max(minBuf, CHUNK_SAMPLES * 2 * 4)
+                        val rec = AudioRecord(
+                            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                            SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            bufBytes,
+                        )
+                        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                            Log.w(TAG, "AudioRecord init failed (attempt $attempt/$MAX_MIC_ATTEMPTS)")
+                            runCatching { rec.release() }
+                            retryMic = true
+                        } else {
+                            recorder = rec
+                            if (AcousticEchoCanceler.isAvailable()) {
+                                aec = runCatching {
+                                    AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true }
+                                }.getOrNull()
+                            }
+                            if (NoiseSuppressor.isAvailable()) {
+                                ns = runCatching {
+                                    NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
+                                }.getOrNull()
+                            }
+                            synchronized(engineLock) {
+                                if (engine !== eng) return@launch
+                                eng.reset()
+                            }
+                            rec.startRecording()
+                            Log.i(TAG, "Barge-in monitor started (attempt=$attempt, aec=${aec != null})")
+
+                            var ticks = 0
+                            var sumTotalMs = 0f
+                            var sumInferMs = 0f
+
+                            while (isActive && token == sessionToken) {
+                                var offset = 0
+                                while (offset < CHUNK_SAMPLES && isActive && token == sessionToken) {
+                                    val n = rec.read(chunk, offset, CHUNK_SAMPLES - offset)
+                                    if (n <= 0) {
+                                        if (ticks == 0) {
+                                            Log.w(TAG, "First AudioRecord.read returned $n (attempt $attempt/$MAX_MIC_ATTEMPTS)")
+                                            retryMic = true
+                                        }
+                                        break
+                                    }
+                                    offset += n
+                                }
+                                if (offset < CHUNK_SAMPLES || !isActive || token != sessionToken) break
+
+                                val res = synchronized(engineLock) {
+                                    if (engine !== eng) return@launch
+                                    eng.step(chunk, assistantPlaying = true)
+                                }
+                                ticks++
+                                sumTotalMs += res.totalMs
+                                sumInferMs += res.inferMs
+                                if (ticks % 4 == 0 || res.stopPlayback) {
+                                    val avgTotal = sumTotalMs / ticks
+                                    val avgInfer = sumInferMs / ticks
+                                    AtdNanoModel.reportAvgMs(avgTotal)
+                                    Log.d(
+                                        TAG,
+                                        String.format(
+                                            Locale.US,
+                                            "tick=%d total=%.1fms (ort=%.1fms) idx=%d stop=%b",
+                                            ticks, avgTotal, avgInfer, res.decIdx, res.stopPlayback,
+                                        ),
+                                    )
+                                }
+                                if (res.stopPlayback) {
+                                    Log.i(TAG, "ATD-Nano barge-in triggered (tick=$ticks)")
+                                    triggered = true
+                                    activeTriggered = true
+                                    break
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (isActive && token == sessionToken) {
+                            Log.w(TAG, "Barge-in capture error (attempt $attempt/$MAX_MIC_ATTEMPTS): ${e.message}", e)
+                            retryMic = true
+                        }
+                    } finally {
+                        // Always release mic & audio effects BEFORE retrying or notifying caller.
+                        runCatching { ns?.release() }
+                        runCatching { aec?.release() }
+                        runCatching {
+                            recorder?.let { r ->
+                                if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) r.stop()
+                                r.release()
+                            }
+                        }
                     }
-                    if (res.stopPlayback) {
-                        Log.i(TAG, "ATD-Nano barge-in triggered (tick=$ticks)")
-                        triggered = true
-                        break
-                    }
-                }
-            } catch (e: Exception) {
-                if (isActive && token == sessionToken) {
-                    Log.w(TAG, "Barge-in monitor stopped with error: ${e.message}", e)
+
+                    if (!retryMic || triggered || !isActive || token != sessionToken) break
+                    if (attempt < MAX_MIC_ATTEMPTS) delay(MIC_RETRY_DELAY_MS)
                 }
             } finally {
-                // Always release mic & audio effects BEFORE notifying caller so STT can open the mic cleanly.
-                runCatching { ns?.release() }
-                runCatching { aec?.release() }
-                runCatching {
-                    recorder?.let { r ->
-                        if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) r.stop()
-                        r.release()
-                    }
+                if (token == sessionToken) {
+                    activeJob = null
                 }
             }
 
@@ -167,6 +202,7 @@ internal object BargeInMonitor {
     /** Stops the active mic capture loop (keeps ONNX session warm until [releaseEngine]). */
     fun stop() {
         sessionToken++
+        activeTriggered = false
         activeJob?.cancel()
         activeJob = null
     }

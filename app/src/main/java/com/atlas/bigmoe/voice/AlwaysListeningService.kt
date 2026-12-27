@@ -472,6 +472,7 @@ class AlwaysListeningService : Service() {
         sentAt = Voice.turnEnd.value.seq
         errorAtSend = Chat.state.value.error
         watchReplyEnd()
+        syncBargeInMonitor()
 
         stepJob?.cancel()
         stepJob = scope.launch {
@@ -515,17 +516,19 @@ class AlwaysListeningService : Service() {
                 }
             }
             launch {
-                Voice.speaking.collect { speaking ->
-                    if (speaking &&
-                        turns.phase == AlwaysListeningTurns.Phase.WAITING &&
-                        AtdNanoModel.isReadyToMonitor(this@AlwaysListeningService)
-                    ) {
-                        BargeInMonitor.start(this@AlwaysListeningService) { onBargeIn() }
-                    } else {
-                        BargeInMonitor.stop()
-                    }
-                }
+                Voice.speaking.collect { syncBargeInMonitor() }
             }
+        }
+    }
+
+    private fun syncBargeInMonitor() {
+        if (Voice.speaking.value &&
+            turns.phase == AlwaysListeningTurns.Phase.WAITING &&
+            AtdNanoModel.isReadyToMonitor(this)
+        ) {
+            BargeInMonitor.start(this) { onBargeIn() }
+        } else {
+            BargeInMonitor.stop()
         }
     }
 

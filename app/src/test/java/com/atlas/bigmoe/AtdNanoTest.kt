@@ -162,4 +162,34 @@ class AtdNanoTest {
         println("ATD-Nano decoder parity: maxProbDiff=$maxProbDiff across ${steps.length()} steps")
         assertEquals("decoder prob max diff = $maxProbDiff", 0.0, maxProbDiff, 1e-6)
     }
+
+    @Test
+    fun decoderAndBotTrackerResetCleanlyBetweenConsecutiveTurns() {
+        val decoder = AtdNanoSplitDecoder(AtdNanoConfig())
+        val tracker = AtdNanoFeatures.BotStateTracker()
+
+        val takenLogits = floatArrayOf(-1.0f, 0.5f, -2.0f, 2.2f, -3.0f, 0.0f, -1.0f, -2.0f)
+
+        // Turn 1: barge-in triggers and enters 3-tick cooldown.
+        tracker.setBotSpeaking(true, 0.32)
+        val t1 = decoder.stepLogits(takenLogits, playing = true)
+        assertEquals(true, t1.stopPlayback)
+        // Next tick during cooldown is blocked.
+        val t1Cooldown = decoder.stepLogits(takenLogits, playing = true)
+        assertEquals(false, t1Cooldown.stopPlayback)
+
+        // Reset for Turn 2: cooldown, prevTaken, prevBc, and tracker state must all be cleared.
+        decoder.reset()
+        tracker.reset()
+        tracker.setBotSpeaking(true, 0.32)
+        val bf = tracker.features(0.32)
+        assertEquals(1.0f, bf[0], 1e-6f)
+        assertEquals(0.0f, bf[1], 1e-6f)
+        assertEquals(1.0f, bf[2], 1e-6f)
+        assertEquals(0.0f, bf[3], 1e-6f)
+
+        // Turn 2 must fire barge-in immediately without stale cooldown from Turn 1.
+        val t2 = decoder.stepLogits(takenLogits, playing = true)
+        assertEquals(true, t2.stopPlayback)
+    }
 }

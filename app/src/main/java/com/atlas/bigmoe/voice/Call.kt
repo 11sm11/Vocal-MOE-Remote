@@ -72,14 +72,7 @@ object Call {
                 }
             }
             launch {
-                Voice.speaking.collect { speaking ->
-                    val c = ctx
-                    if (speaking && turns.phase == CallTurns.Phase.WAITING && c != null && AtdNanoModel.isReadyToMonitor(c)) {
-                        BargeInMonitor.start(c) { onBargeIn() }
-                    } else {
-                        BargeInMonitor.stop()
-                    }
-                }
+                Voice.speaking.collect { syncBargeInMonitor() }
             }
         }
         act(turns.start())
@@ -109,8 +102,22 @@ object Call {
                     beep(ToneGenerator.TONE_PROP_ACK, GOT_IT_MS)
                 }
                 send?.invoke(next.text)
+                syncBargeInMonitor()
             }
             is CallTurns.Step.End -> finish(next.reason)
+        }
+    }
+
+    private fun syncBargeInMonitor() {
+        val c = ctx
+        if (Voice.speaking.value &&
+            turns.phase == CallTurns.Phase.WAITING &&
+            c != null &&
+            AtdNanoModel.isReadyToMonitor(c)
+        ) {
+            BargeInMonitor.start(c) { onBargeIn() }
+        } else {
+            BargeInMonitor.stop()
         }
     }
 

@@ -49,6 +49,8 @@ internal class AtdNanoEngine(
         m0.fill(0f)
         m1.fill(0f)
         m2.fill(0f)
+        botFeatures.fill(0f)
+        logits.fill(0f)
         tick = 0
     }
 
