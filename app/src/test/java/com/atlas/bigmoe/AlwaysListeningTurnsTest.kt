@@ -88,4 +88,25 @@ class AlwaysListeningTurnsTest {
         assertEquals(Phase.PAUSED, turns.phase)
         assertFalse(turns.armed)
     }
+
+    @Test
+    fun bargeInDuringWaitingTransitionsImmediatelyToListening() {
+        val turns = AlwaysListeningTurns()
+        turns.arm()
+        // Ignored in STANDBY and LISTENING.
+        assertEquals(Step.None, turns.bargedIn())
+        turns.wakeTriggered()
+        assertEquals(Step.None, turns.bargedIn())
+
+        turns.heard("read me the news")
+        assertEquals(Phase.WAITING, turns.phase)
+        assertEquals(Step.ListenImmediate, turns.bargedIn())
+        assertEquals(Phase.LISTENING, turns.phase)
+
+        // User speaks the interrupting turn and finishes normally.
+        assertEquals(Step.Send("stop and check weather instead"), turns.heard("stop and check weather instead"))
+        assertEquals(Phase.WAITING, turns.phase)
+        assertEquals(Step.ReturnToStandby, turns.replied(followUpEnabled = false))
+        assertEquals(Phase.STANDBY, turns.phase)
+    }
 }

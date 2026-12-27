@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import com.atlas.bigmoe.voice.AlwaysListening
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.atlas.bigmoe.voice.AtdNanoModel
 import com.atlas.bigmoe.voice.Voice
 import com.atlas.bigmoe.voice.VoxNexusAsr
 import com.atlas.bigmoe.voice.WakeWordTokenizer
@@ -53,12 +54,16 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
     val listenFloor by Voice.sttListenFloorSec.collectAsStateWithLifecycle()
     val silenceAfter by Voice.sttSilenceAfterSec.collectAsStateWithLifecycle()
     val voxState by VoxNexusAsr.modelState.collectAsStateWithLifecycle()
+    val bargeInEnabled by AtdNanoModel.enabled.collectAsStateWithLifecycle()
+    val bargeInState by AtdNanoModel.modelState.collectAsStateWithLifecycle()
+    val bargeInAvgMs by AtdNanoModel.lastAvgMs.collectAsStateWithLifecycle()
     var hfToken by remember { mutableStateOf("") }
     val importZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) VoxNexusAsr.importFromZipUri(ctx, uri)
     }
     LaunchedEffect(open, stt) {
         if (open || stt == Voice.STT_VOXNEXUS) VoxNexusAsr.refreshStatus(ctx)
+        if (open) AtdNanoModel.refreshStatus(ctx)
     }
     val ttsEngines = remember(open, tts) { Voice.availableTtsEngines(ctx) }
     val ttsLabel = ttsEngines.firstOrNull { it.packageName == tts }?.label ?: Voice.ttsName(tts)
@@ -141,6 +146,18 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
             "Listen through a connected Bluetooth headset's microphone. With none connected, the phone's microphone is used.",
             btMic,
         ) { Voice.setBtMic(ctx, it) }
+        SwitchRow(
+            "Barge-in (ATD-Nano)",
+            "Interrupt the assistant mid-reply by speaking during Voice Call or Always Listening. Off: half-duplex as before.",
+            bargeInEnabled,
+        ) { AtdNanoModel.setEnabled(ctx, it) }
+        BargeInModelPanel(
+            enabled = bargeInEnabled,
+            state = bargeInState,
+            avgMs = bargeInAvgMs,
+            onDownload = { AtdNanoModel.downloadModel(ctx) },
+            onDelete = { AtdNanoModel.deleteModel(ctx) },
+        )
         Hint(VOICE_PRIVACY)
     }
 }
@@ -192,6 +209,53 @@ private fun VoxNexusModelPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BargeInModelPanel(
+    enabled: Boolean,
+    state: AtdNanoModel.ModelState,
+    avgMs: Float?,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 8.dp)) {
+        when (state) {
+            is AtdNanoModel.ModelState.Ready -> {
+                val perf = avgMs?.let { String.format(java.util.Locale.US, " · avg %.0f ms / 320 ms chunk", it) } ?: ""
+                Text(
+                    String.format(java.util.Locale.US, "ATD-Nano ready (%.1f MB on-device)%s.", state.sizeMb, perf),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                OutlinedButton(
+                    onClick = onDelete,
+                    shape = Corner,
+                    modifier = Modifier.padding(top = 4.dp),
+                ) { Text("Remove model") }
+            }
+            is AtdNanoModel.ModelState.Downloading -> {
+                Text(state.detail, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            is AtdNanoModel.ModelState.NotInstalled, is AtdNanoModel.ModelState.Error -> {
+                if (enabled || state is AtdNanoModel.ModelState.Error) {
+                    val msg = if (state is AtdNanoModel.ModelState.Error) state.message else
+                        "Model not installed (~33 MB FP32 ONNX). Download from Hugging Face to enable barge-in."
+                    Text(
+                        msg,
+                        fontSize = 12.sp,
+                        color = if (state is AtdNanoModel.ModelState.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onDownload,
+                        shape = Corner,
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) { Text("Download ATD-Nano") }
+                }
+            }
+        }
+        Hint("Works best with earbuds or headphones; uses Android echo cancellation on speakerphone. Only runs during active replies (not wake-word standby).")
     }
 }
 

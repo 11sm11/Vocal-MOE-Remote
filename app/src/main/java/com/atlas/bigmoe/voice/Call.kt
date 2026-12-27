@@ -71,6 +71,16 @@ object Call {
                     if (id != null) openId = id
                 }
             }
+            launch {
+                Voice.speaking.collect { speaking ->
+                    val c = ctx
+                    if (speaking && turns.phase == CallTurns.Phase.WAITING && c != null && AtdNanoModel.isReadyToMonitor(c)) {
+                        BargeInMonitor.start(c) { onBargeIn() }
+                    } else {
+                        BargeInMonitor.stop()
+                    }
+                }
+            }
         }
         act(turns.start())
     }
@@ -84,6 +94,7 @@ object Call {
         when (next) {
             CallTurns.Step.None -> {}
             CallTurns.Step.Listen -> listen(beepFirst = true)
+            CallTurns.Step.BargeInListen -> listen(beepFirst = false, immediate = true)
             // DarkProof voice: the same turn again after a passing recognizer error, quietly.
             CallTurns.Step.Retry -> listen(beepFirst = false)
             is CallTurns.Step.Send -> {
@@ -103,14 +114,26 @@ object Call {
         }
     }
 
-    /** Listens for a turn: after the "your turn" beep, or at once (a retry). Voice makes a fresh recognizer after a settle. */
-    private fun listen(beepFirst: Boolean) {
+    /** User interrupted TTS mid-reply: halt speech + in-flight reply and listen right away. */
+    private fun onBargeIn() {
+        if (turns.phase != CallTurns.Phase.WAITING) return
+        BargeInMonitor.stop()
+        Voice.stopSpeaking()
+        if (Chat.state.value.running) Chat.stop()
+        sentAt = Voice.turnEnd.value.seq
+        act(turns.bargedIn())
+    }
+
+    /** Listens for a turn: after the "your turn" beep, or at once (a retry or barge-in). Voice makes a fresh recognizer after a settle. */
+    private fun listen(beepFirst: Boolean, immediate: Boolean = false) {
         step?.cancel()
         step = scope.launch {
             if (beepFirst) {
                 // Never over the voice: wait for it to finish, then the beep, then the microphone.
                 Voice.speaking.first { !it }
                 beep(ToneGenerator.TONE_PROP_BEEP, YOUR_TURN_MS)
+            } else if (immediate) {
+                delay(BARGE_IN_SETTLE_MS)
             } else {
                 delay(RETRY_DELAY_MS)
             }
@@ -142,6 +165,7 @@ object Call {
         step = null
         watch?.cancel()
         watch = null
+        BargeInMonitor.releaseEngine()
         Voice.stopListening()
         Voice.stopSpeaking()
         val c = ctx
@@ -177,4 +201,5 @@ object Call {
     private const val TONE_TAIL_MS = 120L
     private const val BT_RELEASE_SETTLE_MS = 250L
     private const val RETRY_DELAY_MS = 600L
+    private const val BARGE_IN_SETTLE_MS = 80L
 }

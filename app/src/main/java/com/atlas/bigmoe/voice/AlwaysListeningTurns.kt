@@ -23,6 +23,8 @@ class AlwaysListeningTurns(private val maxRetries: Int = 2) {
         data object StopKwsAndReleaseBt : Step()
         data class PlayChimeAndListen(val isFollowUp: Boolean) : Step()
         data class RetryListen(val isFollowUp: Boolean) : Step()
+        /** User barged in during TTS: open the microphone right away without a chime or retry delay. */
+        data object ListenImmediate : Step()
         data class Send(val text: String) : Step()
         data object ReturnToStandby : Step()
         data object Pause : Step()
@@ -95,6 +97,14 @@ class AlwaysListeningTurns(private val maxRetries: Int = 2) {
             return Step.PlayChimeAndListen(isFollowUp = true)
         }
         return finishTurn()
+    }
+
+    /** User interrupted TTS mid-reply (barge-in): listen right away for the next turn. */
+    fun bargedIn(): Step {
+        if (phase != Phase.WAITING) return Step.None
+        retries = 0
+        phase = Phase.LISTENING
+        return Step.ListenImmediate
     }
 
     /** Silence, no match, or follow-up window timeout. */

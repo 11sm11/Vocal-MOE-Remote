@@ -15,6 +15,8 @@ internal class CallTurns(private val maxQuiet: Int = 3, private val maxRetries: 
         /** Nothing to do: an event out of turn (late, or after the call ended). */
         data object None : Step
         data object Listen : Step
+        /** User barged in during TTS: open the microphone right away without a beep. */
+        data object BargeInListen : Step
         data class Send(val text: String) : Step
         /** [reason] for the composer's line, or null when the person hung up. */
         data class End(val reason: String?) : Step
@@ -63,6 +65,16 @@ internal class CallTurns(private val maxQuiet: Int = 3, private val maxRetries: 
         if (phase != Phase.WAITING) return Step.None
         phase = Phase.LISTENING
         return Step.Listen
+    }
+
+    /** User interrupted TTS mid-reply (barge-in): listen right away for the next turn. */
+    fun bargedIn(): Step {
+        if (phase != Phase.WAITING) return Step.None
+        quiet = 0
+        retries = 0
+        dismissals = 0
+        phase = Phase.LISTENING
+        return Step.BargeInListen
     }
 
     /** A passing recognizer error: up to [maxRetries] tries again, then counted as a turn with nothing heard. */

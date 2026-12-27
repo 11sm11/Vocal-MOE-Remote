@@ -90,6 +90,7 @@ class AlwaysListeningService : Service() {
         AlwaysListening.init(this)
         Chat.init(this)
         Voice.init(this)
+        AtdNanoModel.init(this)
         if (!Server.state.value.signedIn) {
             Server.autoSignIn(this)
         }
@@ -262,6 +263,7 @@ class AlwaysListeningService : Service() {
                 kwsStartJob?.cancel()
                 kwsStartJob = null
                 kws.stopListening()
+                BargeInMonitor.releaseEngine()
                 Voice.stopListening()
                 releaseTurnResources(restoreVoice = true)
                 releaseBluetoothMic()
@@ -280,6 +282,9 @@ class AlwaysListeningService : Service() {
             is AlwaysListeningTurns.Step.RetryListen -> {
                 beginVoiceTurn(isFollowUp = step.isFollowUp, playChime = false)
             }
+            AlwaysListeningTurns.Step.ListenImmediate -> {
+                beginVoiceTurn(isFollowUp = false, playChime = false, immediate = true)
+            }
             is AlwaysListeningTurns.Step.Send -> {
                 followUpTimeoutJob?.cancel()
                 followUpTimeoutJob = null
@@ -293,6 +298,7 @@ class AlwaysListeningService : Service() {
                 kwsStartJob?.cancel()
                 kwsStartJob = null
                 kws.stopListening()
+                BargeInMonitor.releaseEngine()
                 releaseTurnResources(restoreVoice = true)
                 releaseBluetoothMic()
                 AlwaysListening.updateRuntime(
@@ -357,7 +363,7 @@ class AlwaysListeningService : Service() {
         }
     }
 
-    private fun beginVoiceTurn(isFollowUp: Boolean, playChime: Boolean) {
+    private fun beginVoiceTurn(isFollowUp: Boolean, playChime: Boolean, immediate: Boolean = false) {
         kwsStartJob?.cancel()
         kwsStartJob = null
         kws.stopListening()
@@ -400,6 +406,8 @@ class AlwaysListeningService : Service() {
                 // Follow-up: the reply just finished over media audio, so the headset is already in media mode.
                 playChimeTone(isFollowUp)
                 if (!stillInTurn()) return@launch
+            } else if (immediate) {
+                delay(BARGE_IN_SETTLE_MS)
             } else {
                 delay(RETRY_DELAY_MS)
             }
@@ -506,7 +514,30 @@ class AlwaysListeningService : Service() {
                     }
                 }
             }
+            launch {
+                Voice.speaking.collect { speaking ->
+                    if (speaking &&
+                        turns.phase == AlwaysListeningTurns.Phase.WAITING &&
+                        AtdNanoModel.isReadyToMonitor(this@AlwaysListeningService)
+                    ) {
+                        BargeInMonitor.start(this@AlwaysListeningService) { onBargeIn() }
+                    } else {
+                        BargeInMonitor.stop()
+                    }
+                }
+            }
         }
+    }
+
+    private fun onBargeIn() {
+        if (turns.phase != AlwaysListeningTurns.Phase.WAITING) return
+        BargeInMonitor.stop()
+        watchJob?.cancel()
+        watchJob = null
+        Voice.stopSpeaking()
+        if (Chat.state.value.running) Chat.stop()
+        sentAt = Voice.turnEnd.value.seq
+        act(turns.bargedIn())
     }
 
     private fun replyError(): String? {
@@ -533,6 +564,7 @@ class AlwaysListeningService : Service() {
         kwsStartJob?.cancel()
         kwsStartJob = null
         kws.stopListening()
+        BargeInMonitor.stop()
         stepJob?.cancel()
         stepJob = null
         followUpTimeoutJob?.cancel()
@@ -555,6 +587,7 @@ class AlwaysListeningService : Service() {
     }
 
     private fun releaseTurnResources(restoreVoice: Boolean) {
+        BargeInMonitor.stop()
         stepJob?.cancel()
         stepJob = null
         followUpTimeoutJob?.cancel()
@@ -855,6 +888,7 @@ class AlwaysListeningService : Service() {
         callWatchJob = null
         kwsStartJob?.cancel()
         kwsStartJob = null
+        BargeInMonitor.releaseEngine()
         releaseTurnResources(restoreVoice = true)
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
         kws.release()
@@ -885,6 +919,7 @@ class AlwaysListeningService : Service() {
         private const val TONE_VOLUME = 65
         private const val TONE_TAIL_MS = 120L
         private const val RETRY_DELAY_MS = 500L
+        private const val BARGE_IN_SETTLE_MS = 80L
         private const val BT_SWITCH_SETTLE_MS = 450L
         private const val BT_RELEASE_SETTLE_MS = 250L
         private const val BT_WAKE_RELEASE_SETTLE_MS = 350L

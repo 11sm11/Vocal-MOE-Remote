@@ -106,4 +106,22 @@ class CallTurnsTest {
         assertEquals(Step.Listen, c.dismissed())
         assertEquals(Step.None, CallTurns().dismissed())
     }
+
+    @Test
+    fun bargeInDuringWaitingTransitionsImmediatelyToListening() {
+        val c = CallTurns()
+        assertEquals(Step.None, c.bargedIn())
+        c.start()
+        assertEquals(Step.None, c.bargedIn())
+        c.nothing()
+        c.heard("tell me a long story")
+        assertEquals(Phase.WAITING, c.phase)
+        assertEquals(Step.BargeInListen, c.bargedIn())
+        assertEquals(Phase.LISTENING, c.phase)
+        assertEquals(0, c.quiet)
+        assertEquals(0, c.retries)
+        assertEquals(0, c.dismissals)
+        // Late replied() after barge-in is ignored because phase is already LISTENING.
+        assertEquals(Step.None, c.replied())
+    }
 }

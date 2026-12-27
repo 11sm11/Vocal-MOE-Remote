@@ -44,6 +44,7 @@ import com.atlas.bigmoe.ui.SystemDarkPalette
 import com.atlas.bigmoe.ui.SystemLightPalette
 import com.atlas.bigmoe.ui.paletteById
 import com.atlas.bigmoe.voice.AlwaysListening
+import com.atlas.bigmoe.voice.AtdNanoModel
 import com.atlas.bigmoe.voice.Voice
 import kotlinx.coroutines.launch
 
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
         // DarkProof voice: follows the chat to read finished replies aloud (off by default).
         Voice.init(this)
         AlwaysListening.init(this)
+        AtdNanoModel.init(this)
         lifecycleScope.launch {
             AlwaysListening.exitEvents.collect { finishAndRemoveTask() }
         }
