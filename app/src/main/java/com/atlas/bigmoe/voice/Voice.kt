@@ -210,6 +210,8 @@ object Voice {
         val s = Chat.state.value
         if (s.running || s.sending || s.open?.id != id || !_enabled.value) return
         val lastUser = s.items.indexOfLast { it.kind == ChatItem.KIND_USER }
+        val turn = s.items.getOrNull(lastUser)?.id ?: ""
+        if (turn == streamHalt) return
         val item = s.items.drop(lastUser + 1)
             .lastOrNull { it.kind == ChatItem.KIND_ASSISTANT && it.text.isNotBlank() && !it.streaming }
         // DarkProof voice: nothing (new) to read still ends the turn, for call mode.
@@ -678,6 +680,7 @@ object Voice {
 
     /** Silence now, and the queue cleared. */
     fun stopSpeaking() {
+        pending?.cancel()
         waiting = emptyList()
         waitingFinal = true
         waitingAgain = false
