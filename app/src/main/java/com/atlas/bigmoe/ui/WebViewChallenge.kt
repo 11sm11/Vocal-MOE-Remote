@@ -245,7 +245,12 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
                     viewportHeight = challenge.viewportHeight,
                     mode = mode,
                     onInput = ::sendInput,
-                    modifier = Modifier.fillMaxWidth().height(210.dp),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(
+                        frameBitmap?.takeIf { it.height > 0 }?.let { it.width.toFloat() / it.height.toFloat() }
+                            ?: if (challenge.viewportWidth > 0 && challenge.viewportHeight > 0)
+                                challenge.viewportWidth.toFloat() / challenge.viewportHeight.toFloat()
+                            else 16f / 9f,
+                    ),
                 )
                 if (showKeyboard) {
                     WebViewKeyboardBar(
