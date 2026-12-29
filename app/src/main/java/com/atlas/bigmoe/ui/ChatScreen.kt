@@ -315,6 +315,7 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                 colors = shellTopBarColors(),
             )
             Transcript(Modifier.weight(1f))
+            WebViewChallengePanel()
             Composer()
         }
     }

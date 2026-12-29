@@ -50,6 +50,44 @@ class Api(private val baseUrl: String, private val apiKey: String) {
 
     fun info(): JSONObject = getJson("/api/info", QUICK_MS)
 
+    // ── remote interactive WebView2 (challenge clearing & live co-browse) ──
+
+    data class WebViewFrame(
+        val status: Int,
+        val bytes: ByteArray? = null,
+        val seq: Long = 0L,
+        val sessionId: Long = 0L,
+        val width: Int = 0,
+        val height: Int = 0,
+    )
+
+    fun webviewState(): JSONObject = getJson("/api/tools/webview/state", QUICK_MS)
+
+    fun webviewFrame(afterSeq: Long, waitMs: Int): WebViewFrame {
+        val clampedWait = waitMs.coerceIn(0, 3000)
+        val c = open("GET", "/api/tools/webview/frame?after=$afterSeq&wait=$clampedWait", write = false, readTimeoutMs = clampedWait + 5000)
+        try {
+            val code = c.responseCode
+            if (code == 204 || code == 404) return WebViewFrame(status = code)
+            if (code !in 200..299) {
+                val text = runCatching { c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty()
+                throw ApiException(code, errorMessage(code, text), errorCode(text))
+            }
+            val bytes = c.inputStream.use { it.readBytes() }
+            val seq = c.getHeaderField("X-WebView-Seq")?.toLongOrNull() ?: afterSeq
+            val sid = c.getHeaderField("X-WebView-Session")?.toLongOrNull() ?: 0L
+            val w = c.getHeaderField("X-WebView-Width")?.toIntOrNull() ?: 0
+            val h = c.getHeaderField("X-WebView-Height")?.toIntOrNull() ?: 0
+            return WebViewFrame(status = 200, bytes = bytes, seq = seq, sessionId = sid, width = w, height = h)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun webviewInput(body: JSONObject): JSONObject = send("POST", "/api/tools/webview/input", body, QUICK_MS)
+
+    fun webviewClose(): JSONObject = send("POST", "/api/tools/webview/close", JSONObject(), QUICK_MS)
+
     // ── conversations (docs/agent.md): held by the server, plain chat under --chat-only ──
 
     fun conversations(): JSONArray = JSONArray(get("/api/conversations", QUICK_MS))
