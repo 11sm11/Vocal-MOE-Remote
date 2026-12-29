@@ -23,6 +23,16 @@ object GeneratedImages {
         if (item.kind != ChatItem.KIND_TOOL || item.state != "done") emptyList()
         else MARKER.findAll(item.result).map { it.groupValues[1] }.filter(::safeName).toList()
 
+    private val BROWSER_TOOLS = listOf("browser_read", "browser_click", "browser_type", "browser_scroll")
+
+    /** Browser screenshots are kept for debugging, unlike images generated for the person. */
+    fun isBrowserScreenshot(item: ChatItem, file: String): Boolean {
+        if (item.kind != ChatItem.KIND_TOOL) return false
+        if (BROWSER_TOOLS.any { item.tool == it || item.tool.endsWith("_" + it) }) return true
+        val browserTool = item.tool.startsWith("browser_") || item.tool.contains("_browser_")
+        return browserTool && file.startsWith("browser-") && file.endsWith(".png")
+    }
+
     /** The prompt of a chat message that is the /imagine command, or null when it is not one. */
     fun imaginePrompt(text: String): String? {
         val m = Regex("""^/imagine(?:\s+([\s\S]*))?$""", RegexOption.IGNORE_CASE).find(text.trim()) ?: return null

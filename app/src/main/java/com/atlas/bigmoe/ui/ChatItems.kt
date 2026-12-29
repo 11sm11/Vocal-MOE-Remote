@@ -23,6 +23,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.atlas.bigmoe.R
 import com.atlas.bigmoe.voice.Voice
 import androidx.compose.ui.text.AnnotatedString
@@ -50,8 +53,38 @@ fun ItemView(
         }
         ChatItem.KIND_NOTICE -> NoticeRow(item)
         // An image the model's generate_image tool made on the PC, named in its result.
-        ChatItem.KIND_TOOL -> GeneratedImages.toolImages(item).forEach { GeneratedImage(it) }
+        ChatItem.KIND_TOOL -> {
+            val images = GeneratedImages.toolImages(item)
+            val (screenshots, others) = images.partition { GeneratedImages.isBrowserScreenshot(item, it) }
+            if (screenshots.isNotEmpty()) BrowserScreenshots(item.id, screenshots)
+            others.forEach { GeneratedImage(it) }
+        }
         else -> {}
+    }
+}
+
+/** Browser screenshots load only when the person opens them for debugging. */
+@Composable
+private fun BrowserScreenshots(id: String, files: List<String>) {
+    var expanded by remember(id) { mutableStateOf(false) }
+    Surface(color = tokens.surface2, shape = SmallCorner, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+            ) {
+                Icon(if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, null, tint = tokens.muted, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Screenshot", style = MaterialTheme.typography.labelLarge, color = tokens.muted)
+            }
+            if (expanded) {
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    files.forEach { GeneratedImage(it) }
+                }
+            }
+        }
     }
 }
 

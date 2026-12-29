@@ -83,4 +83,41 @@ class GeneratedImagesTest {
         }
         assertEquals(listOf("i0", "i2", "a", "i1", "b"), rows)
     }
+
+    @Test
+    fun browserToolScreenshotsAreCollapsedForDirectAndPrefixedTools() {
+        for (name in listOf("browser_read", "browser_click", "browser_type", "browser_scroll")) {
+            for (toolName in listOf(name, "desktop_" + name, "mcp_desktop__" + name)) {
+                val item = tool("Page text. [[vocalmoe-image:browser-123.png]]").copy(tool = toolName)
+                val files = GeneratedImages.toolImages(item)
+                assertEquals(listOf("browser-123.png"), files)
+                assertEquals(toolName, true, GeneratedImages.isBrowserScreenshot(item, files.single()))
+                // As on desktop, every image returned by these browser tools is a screenshot.
+                assertEquals(toolName, true, GeneratedImages.isBrowserScreenshot(item, "page.png"))
+            }
+        }
+    }
+
+    @Test
+    fun browserMarkersOnOtherBrowserToolsAreCollapsed() {
+        for (toolName in listOf("browser_open", "desktop_browser_open")) {
+            val item = tool("[[vocalmoe-image:browser-123.png]]").copy(tool = toolName)
+            assertEquals(true, GeneratedImages.isBrowserScreenshot(item, "browser-123.png"))
+            assertEquals(false, GeneratedImages.isBrowserScreenshot(item, "img-123.png"))
+        }
+    }
+
+    @Test
+    fun generatedEditedAndUserImagesRemainInline() {
+        for (name in listOf("generate_image", "desktop_generate_image", "edit_image", "read_file", "")) {
+            for (file in listOf("img-123.png", "browser-123.png")) {
+                val item = tool("[[vocalmoe-image:$file]]").copy(tool = name)
+                assertEquals(name, false, GeneratedImages.isBrowserScreenshot(item, file))
+            }
+        }
+        for (kind in listOf(ChatItem.KIND_USER, ChatItem.KIND_ASSISTANT)) {
+            val item = ChatItem(id = "m", kind = kind, tool = "browser_read", text = "/edit make it brighter", images = listOf("data:image/png;base64,AA=="))
+            assertEquals(false, GeneratedImages.isBrowserScreenshot(item, "browser-123.png"))
+        }
+    }
 }
