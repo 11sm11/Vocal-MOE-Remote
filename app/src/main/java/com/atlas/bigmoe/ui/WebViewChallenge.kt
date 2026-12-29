@@ -56,6 +56,7 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
     var mode by remember { mutableStateOf(WebViewPointerMode.TAP) }
     var textDraft by remember { mutableStateOf("") }
     var closing by remember { mutableStateOf(false) }
+    var minimized by remember { mutableStateOf(false) }
 
     // Poll /api/tools/webview/state while connected.
     LaunchedEffect(server.serverUp) {
@@ -63,6 +64,7 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
             challenge = WebViewChallengeState()
             frameBitmap = null
             fullscreen = false
+            minimized = false
             return@LaunchedEffect
         }
         while (isActive) {
@@ -71,12 +73,17 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
             }
             if (next != null) {
                 if (next.active) {
+                    if (!challenge.active || next.sessionId != challenge.sessionId ||
+                        (next.reason != challenge.reason && next.reason != "browse")) {
+                        minimized = false
+                    }
                     challenge = next
                     closing = false
                 } else if (challenge.active) {
                     challenge = WebViewChallengeState()
                     frameBitmap = null
                     fullscreen = false
+                    minimized = false
                     showKeyboard = false
                     closing = false
                 }
@@ -86,8 +93,8 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
     }
 
     // Long-poll binary JPEG frames while active.
-    LaunchedEffect(challenge.active, challenge.sessionId) {
-        if (!challenge.active) return@LaunchedEffect
+    LaunchedEffect(challenge.active, challenge.sessionId, minimized) {
+        if (!challenge.active || minimized) return@LaunchedEffect
         var seq = 0L
         while (isActive) {
             val res = withContext(Dispatchers.IO) {
@@ -119,6 +126,7 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
                     challenge = WebViewChallengeState()
                     frameBitmap = null
                     fullscreen = false
+                    minimized = false
                     break
                 }
                 else -> Unit // 204 No Content -> immediately loop for next long-poll
@@ -167,9 +175,15 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
             challenge = WebViewChallengeState()
             frameBitmap = null
             fullscreen = false
+            minimized = false
             showKeyboard = false
             closing = false
         }
+    }
+
+    fun minimize() {
+        fullscreen = false
+        minimized = true
     }
 
     val label = WebViewChallengeLogic.labelForReason(challenge.reason)
@@ -198,6 +212,7 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
                         onToggleKeys = {},
                         onLook = { lookAtPage() },
                         onToggleFullscreen = { fullscreen = false },
+                        onMinimize = { minimize() },
                         onClose = { closeSession() },
                     )
                     WebViewViewport(
@@ -214,6 +229,42 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
                         onSendText = ::sendText,
                         onKey = ::sendKey,
                     )
+                }
+            }
+        }
+    } else if (minimized) {
+        Surface(
+            modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = SheetCorner,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    if (host.isNotEmpty()) "$label · $host" else label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = { minimized = false },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Text("Restore", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                Button(
+                    onClick = { closeSession() },
+                    enabled = !closing,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Text("Close", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
         }
@@ -237,6 +288,7 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
                     onToggleKeys = { showKeyboard = !showKeyboard },
                     onLook = { lookAtPage() },
                     onToggleFullscreen = { fullscreen = true },
+                    onMinimize = { minimize() },
                     onClose = { closeSession() },
                 )
                 WebViewViewport(
@@ -279,6 +331,7 @@ private fun WebViewHeaderBar(
     onToggleKeys: () -> Unit,
     onLook: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    onMinimize: () -> Unit,
     onClose: () -> Unit,
 ) {
     Column(
@@ -339,6 +392,13 @@ private fun WebViewHeaderBar(
                 modifier = Modifier.height(32.dp),
             ) {
                 Text(if (fullscreen) "Exit Full" else "Full Screen", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = onMinimize,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.height(32.dp),
+            ) {
+                Text("Minimize", style = MaterialTheme.typography.labelMedium)
             }
             Button(
                 onClick = onClose,
