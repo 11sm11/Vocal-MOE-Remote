@@ -135,8 +135,6 @@ fun ChatScreen(modifier: Modifier = Modifier) {
     var showSystem by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var showMemories by remember { mutableStateOf(false) }
-    // Who's chatting: the drawer lists that person's chats, or everyone's.
-    var showAllPeople by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(server.serverUp) { if (server.serverUp) Chat.refreshConversations() }
 
     ModalNavigationDrawer(
@@ -191,20 +189,6 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                     onClick = { showMemories = true }, onShell = true,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 )
-                if (chat.profile.isNotEmpty() || chat.people.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (chat.profile.isNotEmpty()) {
-                            FilterChip(selected = !showAllPeople, onClick = { showAllPeople = false }, label = { Text("Mine") })
-                        }
-                        FilterChip(
-                            selected = showAllPeople || chat.profile.isEmpty(), onClick = { showAllPeople = true },
-                            label = { Text("All") },
-                        )
-                    }
-                }
                 Text(
                     Words.t("conversation.list"), style = MaterialTheme.typography.titleSmall, color = tokens.onShellMuted,
                     modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
@@ -212,14 +196,15 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                 val stamp = remember { SimpleDateFormat("d MMM HH:mm", Locale.getDefault()) }
                 // A filter on the titles, as the web sidebar's search: only what is listed, nothing fetched.
                 var query by rememberSaveable { mutableStateOf("") }
-                val mineOnly = chat.profile.isNotEmpty() && !showAllPeople
-                val listed = remember(chat.conversations, query, mineOnly, chat.profile) {
+                val visible = remember(chat.conversations, chat.profile) {
+                    Profile.visibleConversations(chat.conversations, chat.profile)
+                }
+                val listed = remember(visible, query) {
                     val q = query.trim()
-                    chat.conversations
-                        .filter { !mineOnly || Profile.belongsTo(it.title, chat.profile) }
+                    visible
                         .filter { q.isEmpty() || it.title.contains(q, ignoreCase = true) }
                 }
-                if (chat.conversations.isNotEmpty()) {
+                if (visible.isNotEmpty()) {
                     OutlinedTextField(
                         value = query, onValueChange = { query = it }, singleLine = true,
                         placeholder = { Text(Words.t("conversation.search")) },
@@ -237,20 +222,20 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-                if (chat.conversations.isNotEmpty() && listed.isEmpty() && !(mineOnly && query.isBlank())) {
+                if (visible.isNotEmpty() && listed.isEmpty()) {
                     Text(
                         Words.t("conversation.noMatch"), style = MaterialTheme.typography.bodySmall, color = tokens.onShellMuted,
                         modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
                     )
                 }
-                if (chat.conversations.isNotEmpty() && listed.isEmpty() && mineOnly && query.isBlank()) {
+                if (chat.conversations.isNotEmpty() && visible.isEmpty() && chat.profile.isNotEmpty()) {
                     Text(
                         "No chats for " + chat.profile + " yet.",
                         style = MaterialTheme.typography.bodySmall, color = tokens.onShellMuted,
                         modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp),
                     )
                 }
-                if (chat.conversations.isEmpty()) {
+                if (chat.conversations.isEmpty() || (visible.isEmpty() && chat.profile.isEmpty())) {
                     Text(
                         Words.t("conversation.none"),
                         style = MaterialTheme.typography.bodySmall, color = tokens.onShellMuted,
@@ -315,7 +300,7 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                 colors = shellTopBarColors(),
             )
             Transcript(Modifier.weight(1f))
-            WebViewChallengePanel()
+            WebViewChallengePanel(conversationId = chat.open?.id)
             Composer()
         }
     }

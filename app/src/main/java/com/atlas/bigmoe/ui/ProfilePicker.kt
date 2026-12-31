@@ -1,12 +1,10 @@
 package com.atlas.bigmoe.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -46,12 +44,11 @@ fun ProfileChip(profile: String, onClick: () -> Unit, modifier: Modifier = Modif
 }
 
 /**
- * Picks who's chatting: one of the people known (from the chats on the server and those named on this
- * phone), a new name, or no one. Picking someone switches to their chat.
+ * Shows and edits only the current user's own name. Changing the name switches to that user's chat.
  */
 @Composable
 fun ProfileDialog(chat: ChatUi, serverUp: Boolean, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
+    var name by remember(chat.profile) { mutableStateOf(chat.profile) }
     fun pick(p: String) {
         Chat.setProfile(p)
         onDismiss()
@@ -61,22 +58,12 @@ fun ProfileDialog(chat: ChatUi, serverUp: Boolean, onDismiss: () -> Unit) {
         title = { Text("Who's chatting?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                chat.people.forEach { p ->
-                    val selected = p.equals(chat.profile, ignoreCase = true)
-                    Row(
-                        Modifier.fillMaxWidth().clickable { pick(p) }.padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(p, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        if (selected) Icon(Icons.Filled.Check, contentDescription = "Chatting now", tint = tokens.accentInk)
-                    }
-                }
-                if (chat.people.isEmpty()) {
+                if (chat.profile.isEmpty()) {
                     Hint(if (serverUp) "No one yet. Type a name to start." else "The Vocal MOE server is not reachable; you can still type a name.")
                 }
                 OutlinedTextField(
                     value = name, onValueChange = { name = it.take(Profile.PROFILE_MAX_CHARS) }, singleLine = true,
-                    label = { Text("New name") }, shape = Corner, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    label = { Text("Name") }, shape = Corner, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 )
                 Hint("New chats are titled \"Name · …\" and the assistant is told who is chatting, as in Vocal MOE.")
             }

@@ -6,7 +6,7 @@ import java.io.File
 /**
  * "Who's chatting?" as Vocal MOE does it (ui/src/lib/profile.ts): a name kept on this phone, no server
  * profile of its own. A new chat's title is tagged "Name · first message", its system prompt gets
- * "You are chatting with Name.", and the people known are the names those tagged titles carry, so a
+ * "You are chatting with Name.", and tagged titles keep each person's chats apart, so a
  * chat started here shows under the same person in Vocal MOE and the other way round.
  */
 object Profile {
@@ -45,18 +45,10 @@ object Profile {
         return owner != null && owner.equals(name, ignoreCase = true)
     }
 
-    /** Unique profile names in the conversation list (case-insensitive, the active one first), then [remembered]. */
-    fun known(conversations: List<ConversationSummary>, activeProfile: String, remembered: List<String> = emptyList()): List<String> {
-        val seen = LinkedHashMap<String, String>()
-        fun add(raw: String?) {
-            val name = normalize(raw ?: return)
-            if (name.isNotEmpty()) seen.putIfAbsent(name.lowercase(), name)
-        }
-        add(activeProfile)
-        conversations.forEach { add(extract(it.title)) }
-        remembered.forEach { add(it) }
-        return seen.values.toList()
-    }
+    /** Conversations visible to the current user; with no name, only untagged conversations. */
+    fun visibleConversations(conversations: List<ConversationSummary>, profileName: String): List<ConversationSummary> =
+        if (profileName.isNotEmpty()) conversations.filter { belongsTo(it.title, profileName) }
+        else conversations.filter { extract(it.title) == null }
 
     /** [systemPrompt] with a short note of who is chatting appended, when [profileName] is set and not already said. */
     fun applyToSystemPrompt(systemPrompt: String, profileName: String): String {

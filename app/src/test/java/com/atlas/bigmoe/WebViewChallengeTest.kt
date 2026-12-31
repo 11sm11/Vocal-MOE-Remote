@@ -48,4 +48,30 @@ class WebViewChallengeTest {
         val k = WebViewChallengeLogic.keyInput("Enter", "keyDown")
         assertEquals(13, k.getInt("windowsVirtualKeyCode"))
     }
+    @Test
+    fun browserStateIsScopedToItsConversation() {
+        val s = WebViewChallengeLogic.parseState(
+            JSONObject("""{"active":true,"sessionId":9,"url":"https://example.com","conversation_id":"chat-a"}""")
+        )
+        assertEquals("chat-a", s.conversationId)
+        assertEquals(s, WebViewChallengeLogic.forConversation(s, "chat-a"))
+        assertFalse(WebViewChallengeLogic.forConversation(s, "chat-b").active)
+        assertEquals("", WebViewChallengeLogic.forConversation(s, "chat-b").url)
+        assertFalse(WebViewChallengeLogic.forConversation(s, null).active)
+        assertFalse(WebViewChallengeLogic.forConversation(s, "").active)
+        assertFalse(WebViewChallengeLogic.forConversation(s, "  ").active)
+    }
+
+    @Test
+    fun browserStateWithoutConversationRemainsCompatible() {
+        for (json in listOf("""{"active":true}""", """{"active":true,"conversation_id":""}""", """{"active":true,"conversation_id":null}""")) {
+            val s = WebViewChallengeLogic.parseState(JSONObject(json))
+            assertEquals("", s.conversationId)
+            assertTrue(WebViewChallengeLogic.forConversation(s, "chat-a").active)
+            assertTrue(WebViewChallengeLogic.forConversation(s, null).active)
+        }
+        val inactive = WebViewChallengeLogic.parseState(JSONObject("""{"active":false,"conversation_id":"chat-a"}"""))
+        assertFalse(WebViewChallengeLogic.forConversation(inactive, "chat-a").active)
+    }
+
 }

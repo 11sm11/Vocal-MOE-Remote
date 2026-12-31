@@ -44,7 +44,15 @@ import org.json.JSONObject
  * live co-browse session via browser_open.
  */
 @Composable
-fun WebViewChallengePanel(modifier: Modifier = Modifier) {
+fun WebViewChallengePanel(modifier: Modifier = Modifier, conversationId: String? = null) {
+    // Dispose of the previous conversation's browser state and polling when the open chat changes.
+    key(conversationId) {
+        WebViewChallengePanelContent(modifier, conversationId)
+    }
+}
+
+@Composable
+private fun WebViewChallengePanelContent(modifier: Modifier, conversationId: String?) {
     val server by Server.state.collectAsStateWithLifecycle()
     val chat by Chat.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -69,7 +77,7 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
         }
         while (isActive) {
             val next = withContext(Dispatchers.IO) {
-                runCatching { WebViewChallengeLogic.parseState(Server.api().webviewState()) }.getOrNull()
+                runCatching { WebViewChallengeLogic.forConversation(WebViewChallengeLogic.parseState(Server.api().webviewState(conversationId)), conversationId) }.getOrNull()
             }
             if (next != null) {
                 if (next.active) {
@@ -134,7 +142,7 @@ fun WebViewChallengePanel(modifier: Modifier = Modifier) {
         }
     }
 
-    if (!challenge.active) return
+    if (!WebViewChallengeLogic.forConversation(challenge, conversationId).active) return
 
     fun sendInput(payload: JSONObject) {
         scope.launch(Dispatchers.IO) {

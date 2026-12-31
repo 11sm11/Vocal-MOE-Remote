@@ -14,6 +14,7 @@ data class WebViewChallengeState(
     val viewportWidth: Int = 1024,
     val viewportHeight: Int = 768,
     val frameSeq: Long = 0L,
+    val conversationId: String = "",
 )
 
 enum class WebViewPointerMode { TAP, SCROLL }
@@ -44,7 +45,17 @@ object WebViewChallengeLogic {
             viewportWidth = vw,
             viewportHeight = vh,
             frameSeq = obj.optLong("frameSeq", 0L),
+            conversationId = if (obj.isNull("conversation_id")) "" else obj.optString("conversation_id", ""),
         )
+    }
+
+    /** A browser session tied to a conversation is visible only while that conversation is open. */
+    fun forConversation(state: WebViewChallengeState, conversationId: String?): WebViewChallengeState {
+        if (state.conversationId.isNotEmpty() &&
+            (conversationId.isNullOrBlank() || state.conversationId != conversationId)) {
+            return WebViewChallengeState()
+        }
+        return state
     }
 
     fun displayHost(url: String): String {

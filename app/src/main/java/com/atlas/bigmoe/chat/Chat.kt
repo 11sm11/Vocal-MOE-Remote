@@ -34,7 +34,7 @@ data class ChatUi(
     val prefill: Prefill? = null,
     /** Who's chatting on this phone (Vocal MOE's profile name); "" when no one is named. */
     val profile: String = "",
-    /** The people known: from the tagged conversation titles on the server, and those named here. */
+    /** The current user on this phone, or empty when no one is named. */
     val people: List<String> = emptyList(),
     /** The /imagine images the PC keeps with the open conversation, each after the item it follows. */
     val chatImages: List<ChatImage> = emptyList(),
@@ -86,7 +86,7 @@ object Chat {
         who.load()
         profiles = who
         resumePending = who.name().isNotEmpty()
-        _state.update { it.copy(profile = who.name(), people = Profile.known(it.conversations, who.name(), who.people())) }
+        _state.update { it.copy(profile = who.name(), people = (if (who.name().isNotEmpty()) listOf(who.name()) else emptyList())) }
     }
 
     /** Signed out: nothing of the last server's conversations stays on screen; the active system prompt stays. */
@@ -95,13 +95,13 @@ object Chat {
         _state.value = ChatUi(
             draftSystem = prompts?.active() ?: "",
             profile = who?.name() ?: "",
-            people = Profile.known(emptyList(), who?.name() ?: "", who?.people() ?: emptyList()),
+            people = who?.name()?.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList(),
         )
     }
 
     private fun keepProfiles() {
         val who = profiles
-        _state.update { it.copy(profile = who?.name() ?: "", people = Profile.known(it.conversations, who?.name() ?: "", who?.people() ?: emptyList())) }
+        _state.update { it.copy(profile = who?.name() ?: "", people = (who?.name()?.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList())) }
         runCatching { who?.save() }
     }
 

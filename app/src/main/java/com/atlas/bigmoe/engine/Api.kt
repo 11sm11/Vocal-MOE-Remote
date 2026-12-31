@@ -61,7 +61,10 @@ class Api(private val baseUrl: String, private val apiKey: String) {
         val height: Int = 0,
     )
 
-    fun webviewState(): JSONObject = getJson("/api/tools/webview/state", QUICK_MS)
+    fun webviewState(conversationId: String? = null): JSONObject {
+        val query = if (!conversationId.isNullOrBlank()) "?conversation=" + seg(conversationId) else ""
+        return getJson("/api/tools/webview/state" + query, QUICK_MS)
+    }
 
     fun webviewFrame(afterSeq: Long, waitMs: Int): WebViewFrame {
         val clampedWait = waitMs.coerceIn(0, 3000)

@@ -55,10 +55,53 @@ class ProfileTest {
     }
 
     @Test
-    fun knownPeopleComeFromTaggedTitlesActiveFirst() {
-        val list = listOf(c("1", "Blair · Hi"), c("2", "Plain"), c("3", "alex · Yo"), c("4", "Alex · Again"))
-        assertEquals(listOf("Sam", "Blair", "alex"), Profile.known(list, "Sam"))
-        assertEquals(listOf("Blair", "alex", "Casey"), Profile.known(list, "", listOf("BLAIR", "Casey")))
+    fun drawerShowsOnlyTheCurrentUsersConversations() {
+        val list = listOf(c("1", "Blair · Hi"), c("2", "Plain"), c("3", "alex · Yo"), c("4", "Alex · Again"), c("5", ""))
+        assertEquals(listOf("3", "4"), Profile.visibleConversations(list, "Alex").map { it.id })
+        assertEquals(listOf("1"), Profile.visibleConversations(list, "Blair").map { it.id })
+        assertEquals(listOf("2", "5"), Profile.visibleConversations(list, "").map { it.id })
+        assertTrue(Profile.visibleConversations(list, "Casey").isEmpty())
+        val tagged = list.filter { Profile.extract(it.title) != null }
+        assertTrue(Profile.visibleConversations(tagged, "").isEmpty())
+        assertTrue(Profile.visibleConversations(emptyList(), "").isEmpty())
+    }
+
+    @Test
+    fun chatPeopleContainsOnlyTheCurrentUser() {
+        fun field(name: String) = Chat::class.java.getDeclaredField(name).apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state").get(Chat) as kotlinx.coroutines.flow.MutableStateFlow<com.atlas.bigmoe.chat.ChatUi>
+        val profiles = field("profiles")
+        val oldState = state.value
+        val oldProfiles = profiles.get(Chat)
+        val oldResume = field("resumePending").get(Chat)
+        val list = listOf(c("1", "Blair · Hi"), c("2", "Plain"), c("3", "Casey · Yo"))
+        try {
+            val store = ProfileStore(File(tmp.root, ProfileStore.FILE_NAME))
+            store.setName("Blair")
+            store.setName("Casey")
+            store.setName("Alex")
+            store.save()
+            profiles.set(Chat, store)
+            state.value = com.atlas.bigmoe.chat.ChatUi(conversations = list)
+            Chat.setProfile("Alex")
+            assertEquals(listOf("Alex"), Chat.state.value.people)
+            Chat.setProfile("Sam")
+            assertEquals("Sam", Chat.state.value.profile)
+            assertEquals(listOf("Sam"), Chat.state.value.people)
+            Chat.reset()
+            assertEquals(listOf("Sam"), Chat.state.value.people)
+            state.value = Chat.state.value.copy(conversations = list)
+            Chat.setProfile("")
+            assertEquals("", Chat.state.value.profile)
+            assertTrue(Chat.state.value.people.isEmpty())
+            Chat.reset()
+            assertTrue(Chat.state.value.people.isEmpty())
+        } finally {
+            state.value = oldState
+            profiles.set(Chat, oldProfiles)
+            field("resumePending").set(Chat, oldResume)
+        }
     }
 
     @Test
