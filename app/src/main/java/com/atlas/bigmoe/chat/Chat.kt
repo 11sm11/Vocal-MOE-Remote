@@ -242,7 +242,7 @@ object Chat {
                 val ended = s.open?.id == id && row != null && !row.busy
                 s.copy(
                     conversations = list,
-                    open = if (s.open?.id == id && row != null) s.open!!.copy(title = row.title, state = row.state, updated = row.updated) else s.open,
+                    open = if (s.open?.id == id && row != null) s.open!!.copy(title = row.title, state = row.state, updated = row.updated, workspace = if (data.has("workspace")) row.workspace else s.open!!.workspace) else s.open,
                     prefill = if (ended) null else s.prefill,
                 )
             }
@@ -526,6 +526,20 @@ object Chat {
     fun stop() {
         val open = _state.value.open ?: return
         scope.launch { catching { Server.api().stopConversation(open.id) }.onFailure { fail(it) } }
+    }
+
+    /**
+     * Answers a tool call waiting for approval (its item is in state waiting):
+     * POST /api/conversations/<id>/approval with {item, decision}; the item's next state arrives
+     * on the event stream and the run carries on.
+     */
+    fun answerApproval(item: String, approve: Boolean, onDone: (Boolean) -> Unit = {}) {
+        val open = _state.value.open ?: return onDone(false)
+        scope.launch {
+            catching { Server.api().approval(open.id, item, approve) }
+                .onSuccess { onDone(true) }
+                .onFailure { fail(it); onDone(false) }
+        }
     }
 
     fun clearError() = _state.update { it.copy(error = null, errorCode = "") }

@@ -133,6 +133,7 @@ fun ChatScreen(modifier: Modifier = Modifier) {
         } else saveDownload(c)
     }
     var showSystem by remember { mutableStateOf(false) }
+    var showFiles by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var showMemories by remember { mutableStateOf(false) }
     LaunchedEffect(server.serverUp) { if (server.serverUp) Chat.refreshConversations() }
@@ -291,6 +292,13 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, contentDescription = Words.t("conversation.list")) }
                 },
                 actions = {
+                    // A conversation with a workspace: its files, to download or open on the phone.
+                    val wsOpen = chat.open
+                    if (wsOpen != null && wsOpen.workspace.isNotEmpty()) {
+                        TextButton(onClick = { showFiles = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Text("Files", color = tokens.onShellMuted, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                     ProfileChip(chat.profile, onClick = { showProfile = true }, onShell = true, modifier = Modifier.widthIn(max = 170.dp))
                     IconButton(onClick = { showSystem = true }) { Icon(Icons.Filled.Info, contentDescription = Words.t("system.show")) }
                     if (chat.open != null) {
@@ -317,6 +325,7 @@ fun ChatScreen(modifier: Modifier = Modifier) {
     if (showProfile) ProfileDialog(chat, server.serverUp) { showProfile = false }
     if (showMemories) MemoriesDialog(chat.profile) { showMemories = false }
     if (showSystem) SystemPromptDialog(chat.open?.id, chat.system) { showSystem = false }
+    chat.open?.let { o -> if (showFiles && o.workspace.isNotEmpty()) WorkspaceFilesDialog(o.id) { showFiles = false } }
     renaming?.let { c ->
         var title by remember(c.id) { mutableStateOf(c.title) }
         AlertDialog(

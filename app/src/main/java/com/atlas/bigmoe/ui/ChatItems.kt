@@ -6,6 +6,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -52,14 +60,172 @@ fun ItemView(
             AssistantMessage(item, answerAgain = answerAgain, enabled = !running)
         }
         ChatItem.KIND_NOTICE -> NoticeRow(item)
-        // An image the model's generate_image tool made on the PC, named in its result.
+        // A tool call's card: its title and state, what it was given and answered, and Allow / Deny
+        // while it waits for approval. An image the model's generate_image tool made on the PC,
+        // named in its result, stays under it.
         ChatItem.KIND_TOOL -> {
             val images = GeneratedImages.toolImages(item)
             val (screenshots, others) = images.partition { GeneratedImages.isBrowserScreenshot(item, it) }
+            ToolCard(item)
             if (screenshots.isNotEmpty()) BrowserScreenshots(item.id, screenshots)
             others.forEach { GeneratedImage(it) }
         }
         else -> {}
+    }
+}
+
+/**
+ * One tool call (docs/agent.md, "Items"), as the web UI's tool card: its title and state, and on
+ * demand what it was given and what it answered. Waiting, it is the approval card: nothing has
+ * happened yet, and Allow or Deny is the person's answer. A workspace file it wrote can be
+ * downloaded, and an HTML/SVG one opened in the phone's browser.
+ */
+@Composable
+private fun ToolCard(item: ChatItem) {
+    val chat by Chat.state.collectAsStateWithLifecycle()
+    val conversationId = chat.open?.id
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
+    var answering by remember(item.id) { mutableStateOf(false) }
+    var saved by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(saved) {
+        if (saved) {
+            kotlinx.coroutines.delay(1500)
+            saved = false
+        }
+    }
+    val waiting = item.state == "waiting"
+    val stateWord = when (item.state) {
+        "composing" -> "Writing"
+        "running" -> "Running"
+        "waiting" -> "Waiting for you"
+        "denied" -> "Not allowed"
+        "error" -> "Failed"
+        "done", "" -> ""
+        else -> item.state
+    }
+    val stateColor = when (item.state) {
+        "waiting" -> tokens.warn
+        "error" -> tokens.err
+        else -> tokens.muted
+    }
+    val detail = toolDetail(item)
+    val hasDetails = item.state != "composing" && (detail.isNotEmpty() || item.diff.isNotEmpty() || item.result.isNotEmpty() || item.args.isNotEmpty())
+    val file = item.file.takeIf { it.isNotEmpty() && item.state == "done" && conversationId != null }
+
+    fun download() {
+        val id = conversationId ?: return
+        val path = file ?: return
+        scope.launch {
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) { com.atlas.bigmoe.engine.Server.api().workspaceDownload(id, path) }
+                CodeFiles.saveToDownloads(ctx, CodeFiles.baseName(path), bytes)
+            }.onSuccess { saved = true }
+                .onFailure { CodeFiles.toast(ctx, "Couldn't download: " + (it.message ?: "unknown error")) }
+        }
+    }
+    val askStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) download() else CodeFiles.toast(ctx, "Storage permission is needed to save to Downloads.")
+    }
+
+    Surface(
+        color = tokens.surface2, shape = SmallCorner, modifier = Modifier.fillMaxWidth(),
+        border = if (waiting) BorderStroke(1.dp, tokens.warn) else null,
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (!waiting && hasDetails) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
+                    .semantics { if (!waiting && hasDetails) stateDescription = if (expanded) "Expanded" else "Collapsed" },
+            ) {
+                if (!waiting && hasDetails) {
+                    Icon(if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight, null, tint = tokens.muted, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    item.title.ifEmpty { item.tool }, style = MaterialTheme.typography.labelLarge, color = tokens.text,
+                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (stateWord.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(stateWord, style = MaterialTheme.typography.labelMedium, color = stateColor)
+                }
+            }
+            if (item.state == "composing" && item.draft.isNotEmpty()) {
+                CodeText(item.draft.takeLast(4000))
+            }
+            if (waiting) {
+                Text("Nothing has happened yet. The agent wants to do this:", style = MaterialTheme.typography.bodySmall, color = tokens.text)
+                if (detail.isNotEmpty()) CodeText(detail)
+                if (item.diff.isNotEmpty()) CodeText(item.diff)
+                else if (item.tool == "write_file") toolArg(item, "content").takeIf { it.isNotEmpty() }?.let { CodeText(it) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !answering,
+                        onClick = { answering = true; Chat.answerApproval(item.id, true) { ok -> if (!ok) answering = false } },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    ) { Text("Allow") }
+                    OutlinedButton(
+                        enabled = !answering,
+                        onClick = { answering = true; Chat.answerApproval(item.id, false) { ok -> if (!ok) answering = false } },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    ) { Text("Deny") }
+                }
+                Text("Deny tells the agent no; it carries on without it.", style = MaterialTheme.typography.bodySmall, color = tokens.muted)
+            } else if (expanded) {
+                if (detail.isNotEmpty()) CodeText(detail)
+                else if (item.args.isNotEmpty()) CodeText(item.args)
+                if (item.diff.isNotEmpty()) CodeText(item.diff)
+                if (item.result.isNotEmpty()) CodeText(item.result)
+            }
+            if (file != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (CodeFiles.isPagePath(file)) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching { CodeFiles.openWorkspacePage(ctx, conversationId!!, file) }
+                                        .onFailure { CodeFiles.toast(ctx, "Couldn't open the page: " + (it.message ?: "unknown error")) }
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) { Text("Open in browser", style = MaterialTheme.typography.labelMedium) }
+                    }
+                    TextButton(
+                        onClick = { if (CodeFiles.needsStoragePermission(ctx)) askStorage.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else download() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text(if (saved) "Saved" else "Download", style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+        }
+    }
+}
+
+/** One string argument of a tool call, from its stored arguments JSON. */
+private fun toolArg(item: ChatItem, key: String): String =
+    runCatching { org.json.JSONObject(item.args).opt(key) as? String }.getOrNull().orEmpty()
+
+/**
+ * What the call would do, in the form a person checks it in: the command, the address, the text.
+ * An MCP server's tool has arguments of its own: the card shows them whole.
+ */
+private fun toolDetail(item: ChatItem): String =
+    toolArg(item, "command").ifEmpty { toolArg(item, "url") }.ifEmpty { toolArg(item, "query") }
+        .ifEmpty { if (item.mcp.isNotEmpty()) item.args else "" }
+
+/** Code, arguments or output on a tool card: monospace, scrolling sideways, capped in height. */
+@Composable
+private fun CodeText(text: String) {
+    Surface(color = tokens.surface, shape = SmallCorner, modifier = Modifier.fillMaxWidth()) {
+        SelectionContainer {
+            Text(
+                text.trimEnd(), style = CodeStyle, color = tokens.text, softWrap = false,
+                modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState()).padding(8.dp),
+            )
+        }
     }
 }
 
@@ -160,7 +326,10 @@ private fun AssistantMessage(item: ChatItem, answerAgain: Boolean, enabled: Bool
         Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             // DarkProof: isNotBlank: a thinking span that holds only whitespace is not drawn.
             if (item.reasoning.isNotBlank()) ReasoningBlock(item.reasoning, openWhileStreaming = item.streaming && item.text.isEmpty())
-            if (item.text.isNotEmpty()) SelectionContainer { ChatMarkdown(item.text) }
+            if (item.text.isNotEmpty()) {
+                val chat by Chat.state.collectAsStateWithLifecycle()
+                SelectionContainer { ChatMarkdown(item.text, conversationId = chat.open?.id) }
+            }
             if (!item.streaming) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (item.text.isNotEmpty()) {

@@ -3,6 +3,7 @@ package com.atlas.bigmoe.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -49,7 +53,13 @@ import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.rememberMarkdownState
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.atlas.bigmoe.engine.Server
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.intellij.markdown.ast.ASTNode
 
 /**
@@ -59,7 +69,7 @@ import org.intellij.markdown.ast.ASTNode
  * opens only when tapped. Every code block carries its own Copy, as in the web UI.
  */
 @Composable
-fun ChatMarkdown(text: String, modifier: Modifier = Modifier, fontSize: TextUnit = 15.sp) {
+fun ChatMarkdown(text: String, modifier: Modifier = Modifier, fontSize: TextUnit = 15.sp, conversationId: String? = null) {
     val t = tokens
     val body = MaterialTheme.typography.bodyLarge.copy(fontSize = fontSize, lineHeight = fontSize * 1.4f, color = t.text)
     fun heading(scale: Float) = body.copy(fontSize = fontSize * scale, lineHeight = fontSize * scale * 1.3f, fontWeight = FontWeight.SemiBold)
@@ -103,30 +113,55 @@ fun ChatMarkdown(text: String, modifier: Modifier = Modifier, fontSize: TextUnit
             tableCornerSize = 6.dp,
         ),
         components = markdownComponents(
-            codeFence = { model -> MarkdownCodeFence(model.content, model.node, model.typography.code) { c, lang, s -> CodeBlock(c, lang, s) } },
-            codeBlock = { model -> MarkdownCodeBlock(model.content, model.node, model.typography.code) { c, lang, s -> CodeBlock(c, lang, s) } },
+            codeFence = { model -> MarkdownCodeFence(model.content, model.node, model.typography.code) { c, lang, s -> CodeBlock(c, lang, s, conversationId) } },
+            codeBlock = { model -> MarkdownCodeBlock(model.content, model.node, model.typography.code) { c, lang, s -> CodeBlock(c, lang, s, conversationId) } },
             table = { model -> BorderedTable(model.content, model.node, model.typography.table) },
         ),
     )
 }
 
 /**
- * A code block under a bar with the language the model named and Copy, the web UI's code block: the
- * button sits above the code, so a long block is copied without scrolling to its end, and it copies
- * the code alone, not the fence around it. A code line is never wrapped: it scrolls sideways, as it
- * does in an editor.
+ * A code block under a bar with the language the model named, Copy and Download, and Run for an
+ * HTML/SVG block (opened in the phone's browser) or a Python block (run on the PC, its output shown
+ * under the code), as in the web UI: the buttons sit above the code, so a long block is copied
+ * without scrolling to its end, and Copy copies the code alone, not the fence around it. A code line
+ * is never wrapped: it scrolls sideways, as it does in an editor.
  */
 @Composable
-private fun CodeBlock(code: String, language: String?, style: TextStyle) {
+private fun CodeBlock(code: String, language: String?, style: TextStyle, conversationId: String?) {
     val t = tokens
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
             delay(COPIED_SHOWN_MS)
             copied = false
         }
     }
+    LaunchedEffect(saved) {
+        if (saved) {
+            delay(COPIED_SHOWN_MS)
+            saved = false
+        }
+    }
+    fun save() {
+        scope.launch {
+            runCatching { CodeFiles.saveToDownloads(ctx, CodeFiles.codeFileName(language), code.toByteArray()) }
+                .onSuccess { saved = true }
+                .onFailure { CodeFiles.toast(ctx, "Couldn't save: " + (it.message ?: "unknown error")) }
+        }
+    }
+    val askStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) save() else CodeFiles.toast(ctx, "Storage permission is needed to save to Downloads.")
+    }
+    val page = CodeFiles.isPageBlock(language, code)
+    val python = CodeFiles.isPythonBlock(language)
+    var opening by remember { mutableStateOf(false) }
+    // The Python run under this block, kept while the block stays on screen.
+    var run by remember { mutableStateOf<PythonRun?>(null) }
     val shape = SmallCorner
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(shape).background(t.surface2).border(1.dp, t.line, shape)) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -134,15 +169,98 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
                 language.orEmpty(), style = CodeStyle.copy(fontSize = 12.sp), color = t.muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
-            TextButton(
-                onClick = { clipboard.setText(AnnotatedString(code)); copied = true },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            ) { Text(if (copied) "Copied" else "Copy", style = MaterialTheme.typography.labelMedium) }
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                if (page || python) {
+                    TextButton(
+                        enabled = !opening && run?.running != true,
+                        onClick = {
+                            if (page) {
+                                opening = true
+                                scope.launch {
+                                    runCatching { CodeFiles.openCodePage(ctx, code, language) }
+                                        .onFailure { CodeFiles.toast(ctx, "Couldn't open the page: " + (it.message ?: "unknown error")) }
+                                    opening = false
+                                }
+                            } else {
+                                val id = CodeFiles.newRunId()
+                                run = PythonRun(runId = id, running = true, status = "Running\u2026")
+                                scope.launch {
+                                    val r = runCatching {
+                                        withContext(Dispatchers.IO) { Server.api().codeRun(code, conversationId.orEmpty(), id) }
+                                    }
+                                    if (run?.runId != id) return@launch
+                                    run = r.fold(
+                                        onSuccess = { o ->
+                                            PythonRun(
+                                                runId = id, running = false,
+                                                status = when {
+                                                    o.optBoolean("stopped") -> "Stopped"
+                                                    o.optBoolean("timed_out") -> "Timed out"
+                                                    else -> "Exit code " + o.optInt("exit_code", -1)
+                                                } + if (o.optBoolean("truncated")) " (output cut short)" else "",
+                                                stdout = o.optString("stdout"), stderr = o.optString("stderr"),
+                                            )
+                                        },
+                                        onFailure = { e -> PythonRun(runId = id, running = false, status = "Couldn't run: " + (e.message ?: "unknown error")) },
+                                    )
+                                }
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    ) { Text("Run", style = MaterialTheme.typography.labelMedium) }
+                }
+                TextButton(
+                    onClick = { if (CodeFiles.needsStoragePermission(ctx)) askStorage.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else save() },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                ) { Text(if (saved) "Saved" else "Download", style = MaterialTheme.typography.labelMedium) }
+                TextButton(
+                    onClick = { clipboard.setText(AnnotatedString(code)); copied = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                ) { Text(if (copied) "Copied" else "Copy", style = MaterialTheme.typography.labelMedium) }
+            }
         }
         HorizontalDivider(color = t.line)
         Text(code, style = style, softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp))
+        run?.let { r ->
+            HorizontalDivider(color = t.line)
+            Column(Modifier.fillMaxWidth().background(t.surface).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(r.status, style = MaterialTheme.typography.labelMedium, color = t.muted, modifier = Modifier.weight(1f))
+                    if (r.running) {
+                        TextButton(
+                            enabled = !r.stopping,
+                            onClick = {
+                                run = r.copy(stopping = true, status = "Stopping\u2026")
+                                scope.launch { withContext(Dispatchers.IO) { runCatching { Server.api().codeStop(r.runId) } } }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        ) { Text("Stop", style = MaterialTheme.typography.labelMedium) }
+                    } else {
+                        TextButton(onClick = { run = null }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
+                            Text("Clear", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+                if (!r.running && (r.stdout.isNotEmpty() || r.stderr.isNotEmpty())) {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (r.stdout.isNotEmpty()) Text(r.stdout.trimEnd(), style = CodeStyle, color = t.text, softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState()))
+                        if (r.stderr.isNotEmpty()) Text(r.stderr.trimEnd(), style = CodeStyle, color = t.err, softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState()))
+                    }
+                }
+            }
+        }
     }
 }
+
+/** A Python block's run: its id on the server (for Stop), and what it answered once it ended. */
+private data class PythonRun(
+    val runId: String,
+    val running: Boolean,
+    val status: String,
+    val stdout: String = "",
+    val stderr: String = "",
+    val stopping: Boolean = false,
+)
 
 /** How long a code block's button says Copied before it reads Copy again, as in the web UI. */
 private const val COPIED_SHOWN_MS = 1500L

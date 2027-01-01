@@ -19,9 +19,14 @@ object ItemReducer {
      * A `delta` event: what a streaming assistant item adds. A delta for an item not seen yet (the
      * stream was joined mid-answer, or its `item` event is still on the way) starts it.
      */
-    fun delta(items: List<ChatItem>, id: String, text: String?, reasoning: String?): List<ChatItem> {
-        // DarkProof: a tool card's delta carries only its arguments, which the card does not draw.
-        if (text == null && reasoning == null) return items
+    fun delta(items: List<ChatItem>, id: String, text: String?, reasoning: String?, arguments: String? = null): List<ChatItem> {
+        // A tool card's delta carries only its arguments, which add to what the card shows being written.
+        if (text == null && reasoning == null) {
+            if (arguments == null) return items
+            val j = items.indexOfFirst { it.id == id }
+            if (j < 0) return items
+            return items.toMutableList().also { it[j] = items[j].copy(draft = items[j].draft + arguments) }
+        }
         val i = items.indexOfFirst { it.id == id }
         if (i < 0) {
             return items + ChatItem(id, ChatItem.KIND_ASSISTANT, text = text.orEmpty(), reasoning = reasoning.orEmpty(), streaming = true)
@@ -40,6 +45,7 @@ object ItemReducer {
                 items, data.optString("item"),
                 data.takeIf { it.has("text") && !it.isNull("text") }?.optString("text"),
                 data.takeIf { it.has("reasoning") && !it.isNull("reasoning") }?.optString("reasoning"),
+                data.takeIf { it.has("arguments") && !it.isNull("arguments") }?.optString("arguments"),
             )
             else -> items
         }
@@ -57,6 +63,7 @@ object ItemReducer {
             title = if (data.has("title")) data.str("title") else base.title,
             state = if (data.has("state")) data.str("state").ifEmpty { base.state } else base.state,
             updated = if (data.has("updated")) timeMs(data.opt("updated")).takeIf { it > 0 } ?: base.updated else base.updated,
+            workspace = if (data.has("workspace")) data.str("workspace") else base.workspace,
         )
         val rest = list.filterIndexed { j, _ -> j != i }
         // Without a time the row the event names is the latest one: it goes first as it is.

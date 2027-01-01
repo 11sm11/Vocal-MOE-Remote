@@ -32,6 +32,14 @@ data class ChatItem(
     val title: String = "",
     val state: String = "",
     val result: String = "",
+    /** A tool item's arguments as the server sent them (pretty JSON), its diff, the workspace file it
+     *  touched (relative to the workspace), the MCP server it belongs to, and, while the model is
+     *  still writing the call, the arguments written so far (from delta events). */
+    val args: String = "",
+    val diff: String = "",
+    val file: String = "",
+    val mcp: String = "",
+    val draft: String = "",
 ) {
     companion object {
         const val KIND_USER = "user"
@@ -51,7 +59,19 @@ data class ChatItem(
             title = o.str("title"),
             state = o.str("state"),
             result = o.str("result"),
+            args = argsText(o.opt("args")),
+            diff = o.str("diff"),
+            file = o.str("file"),
+            mcp = o.str("mcp"),
+            draft = o.str("draft"),
         )
+
+        private fun argsText(v: Any?): String = when (v) {
+            null, JSONObject.NULL -> ""
+            is JSONObject -> if (v.length() == 0) "" else v.toString(2)
+            is JSONArray -> if (v.length() == 0) "" else v.toString(2)
+            else -> v.toString()
+        }
 
         private fun strings(a: JSONArray?): List<String> =
             a?.let { arr -> (0 until arr.length()).mapNotNull { i -> arr.optString(i, "").takeIf { it.isNotEmpty() } } }.orEmpty()
@@ -70,6 +90,8 @@ data class ConversationSummary(
     val updated: Long = 0,
     /** The person's own system prompt; "" for none. */
     val system: String = "",
+    /** The workspace's id when the conversation has one, else "". */
+    val workspace: String = "",
 ) {
     val busy get() = state == STATE_RUNNING
 
@@ -84,6 +106,7 @@ data class ConversationSummary(
             state = o.str("state").ifEmpty { STATE_IDLE },
             updated = timeMs(o.opt("updated")),
             system = o.str("system"),
+            workspace = o.str("workspace"),
         )
 
         fun list(a: JSONArray?): List<ConversationSummary> =

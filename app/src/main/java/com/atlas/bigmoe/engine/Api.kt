@@ -156,6 +156,50 @@ class Api(private val baseUrl: String, private val apiKey: String) {
 
     private fun seg(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+    // ── tool approval, code blocks and workspace files (Vocal MOE beta-1.66 and later) ──
+
+    /** The server's address, for turning a /run-page/... path into an absolute URL. */
+    val serverUrl: String get() = baseUrl.trimEnd('/')
+
+    /** Allow or Deny a tool call waiting for approval: POST /api/conversations/<id>/approval {item, decision}. */
+    fun approval(id: String, item: String, approve: Boolean): JSONObject =
+        send("POST", "/api/conversations/" + seg(id) + "/approval",
+            JSONObject().put("item", item).put("decision", if (approve) "approve" else "deny"), QUICK_MS)
+
+    /**
+     * Keeps a page on the server and answers its /run-page/<token>/<name> path: a code block's
+     * [code] ({code, language}), or a workspace HTML/SVG file ([path] with [conversationId]).
+     */
+    fun codePage(code: String? = null, language: String? = null, conversationId: String? = null, path: String? = null): String {
+        val body = JSONObject()
+        if (path != null) body.put("conversation_id", conversationId.orEmpty()).put("path", path)
+        else body.put("code", code.orEmpty()).put("language", language ?: "html")
+        return send("POST", "/api/code/page", body, QUICK_MS).optString("url")
+    }
+
+    /** Runs a Python block on the PC; answers when it ends, is stopped, or times out (60 s on the server). */
+    fun codeRun(code: String, conversationId: String, runId: String): JSONObject =
+        send("POST", "/api/code/run", JSONObject().put("language", "python").put("code", code)
+            .put("conversation_id", conversationId).put("run_id", runId), CODE_RUN_MS)
+
+    fun codeStop(runId: String): JSONObject = send("POST", "/api/code/stop", JSONObject().put("run_id", runId), QUICK_MS)
+
+    /** The open conversation's workspace files, newest first: {files: [{path, size, mtime}], truncated}. */
+    fun workspaceFiles(id: String): JSONObject = getJson("/api/conversations/" + seg(id) + "/workspace/files", QUICK_MS)
+
+    /** One workspace file's bytes. */
+    fun workspaceDownload(id: String, path: String): ByteArray {
+        val c = open("GET", "/api/conversations/" + seg(id) + "/workspace/download?path=" + seg(path), write = false, readTimeoutMs = SLOW_MS)
+        try {
+            val code = c.responseCode
+            if (code in 200..299) return c.inputStream.use { it.readBytes() }
+            val text = runCatching { c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty()
+            throw ApiException(code, errorMessage(code, text), errorCode(text))
+        } finally {
+            c.disconnect()
+        }
+    }
+
     // ── streams ──
 
     /**
@@ -280,6 +324,8 @@ class Api(private val baseUrl: String, private val apiKey: String) {
         private const val SLOW_MS = 10 * 60_000
         /** Wait as long as it takes: a chat stream and a decision wait their turn, then prefill. */
         private const val NO_TIMEOUT = 0
+        /** A Python code block: the server stops it after 60 s, so a little longer than that. */
+        private const val CODE_RUN_MS = 90_000
 
         /** How often the server writes a keep-alive to the event stream (docs/server-api.md). */
         const val PING_INTERVAL_MS = 15_000
