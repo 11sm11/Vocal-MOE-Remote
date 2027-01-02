@@ -161,6 +161,13 @@ class Api(private val baseUrl: String, private val apiKey: String) {
     fun setConversationWorkspace(id: String, workspaceId: String?): JSONObject =
         patchConversation(id, JSONObject().put("workspace", workspaceId ?: JSONObject.NULL))
 
+    /** The PC's tools state; its approval is the create_tool or install_tool request waiting for Allow or Decline. */
+    fun getToolsState(): JSONObject = getJson("/api/tools/state", QUICK_MS)
+
+    /** Allow or decline a tool the model wants to add. */
+    fun answerToolApproval(id: Int, yes: Boolean): JSONObject =
+        send("POST", "/api/tools/answer", JSONObject().put("id", id).put("yes", yes), QUICK_MS)
+
     private fun seg(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     // ── tool approval, code blocks and workspace files (Vocal MOE beta-1.66 and later) ──

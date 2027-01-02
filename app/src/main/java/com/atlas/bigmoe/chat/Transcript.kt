@@ -64,6 +64,7 @@ object ItemReducer {
             state = if (data.has("state")) data.str("state").ifEmpty { base.state } else base.state,
             updated = if (data.has("updated")) timeMs(data.opt("updated")).takeIf { it > 0 } ?: base.updated else base.updated,
             workspace = if (data.has("workspace")) data.str("workspace") else base.workspace,
+            chatter = if (data.has("chatter")) data.str("chatter") else base.chatter,
         )
         val rest = list.filterIndexed { j, _ -> j != i }
         // Without a time the row the event names is the latest one: it goes first as it is.

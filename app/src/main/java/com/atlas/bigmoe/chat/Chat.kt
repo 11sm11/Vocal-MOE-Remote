@@ -55,6 +55,33 @@ data class ChatUi(
 
     /** An answer is being written in the open conversation: Stop instead of Send. */
     val running get() = open?.busy == true || items.any { it.streaming }
+
+    /**
+     * Who the server is writing an answer to, across every conversation, including other people's
+     * chats that the conversations drawer does not list. Null when the server is not writing.
+     */
+    val writingStatus: String?
+        get() {
+            val busy = conversations.filter { it.busy }.toMutableList()
+            val current = open
+            if (current != null && (current.busy || items.any { it.streaming }) && busy.none { it.id == current.id }) {
+                val row = conversations.firstOrNull { it.id == current.id }
+                busy.add(if (current.chatter.isEmpty() && row != null) current.copy(chatter = row.chatter) else current)
+            }
+            val newChat = current == null && sending
+            if (busy.isEmpty() && !newChat) return null
+            val names = mutableListOf<String>()
+            fun add(name: String) {
+                val n = name.trim()
+                if (n.isNotEmpty() && names.none { it.equals(n, ignoreCase = true) }) names.add(n)
+            }
+            for (c in busy) {
+                val other = if (current?.id == c.id) current.chatter else ""
+                add(c.chatter.trim().ifEmpty { other.trim() }.ifEmpty { Profile.extract(c.title).orEmpty() })
+            }
+            if (newChat) add(profile)
+            return if (names.isEmpty()) "Writing an answer…" else "Writing to " + names.joinToString(", ") + "…"
+        }
 }
 
 /**
@@ -251,7 +278,7 @@ object Chat {
                 val ended = s.open?.id == id && row != null && !row.busy
                 s.copy(
                     conversations = list,
-                    open = if (s.open?.id == id && row != null) s.open!!.copy(title = row.title, state = row.state, updated = row.updated, workspace = if (data.has("workspace")) row.workspace else s.open!!.workspace) else s.open,
+                    open = if (s.open?.id == id && row != null) s.open!!.copy(title = row.title, state = row.state, updated = row.updated, workspace = if (data.has("workspace")) row.workspace else s.open!!.workspace, chatter = if (data.has("chatter")) row.chatter else s.open!!.chatter) else s.open,
                     prefill = if (ended) null else s.prefill,
                 )
             }

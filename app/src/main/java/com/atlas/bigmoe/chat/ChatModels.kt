@@ -92,6 +92,8 @@ data class ConversationSummary(
     val system: String = "",
     /** The workspace's id when the conversation has one, else "". */
     val workspace: String = "",
+    /** Who this conversation is with, or "" when the server names no one. */
+    val chatter: String = "",
 ) {
     val busy get() = state == STATE_RUNNING
 
@@ -107,10 +109,42 @@ data class ConversationSummary(
             updated = timeMs(o.opt("updated")),
             system = o.str("system"),
             workspace = o.str("workspace"),
+            chatter = o.str("chatter"),
         )
 
         fun list(a: JSONArray?): List<ConversationSummary> =
             a?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::of) } }.orEmpty()
+    }
+}
+
+/** The pending request in GET /api/tools/state: a tool the model wants to add or update. */
+data class ToolInstallApproval(
+    val id: Int,
+    val name: String,
+    val description: String = "",
+    val origin: String = "",
+    val hosts: List<String> = emptyList(),
+    val replaces: Int? = null,
+    val code: String = "",
+) {
+    companion object {
+        fun of(state: JSONObject): ToolInstallApproval? {
+            val a = state.optJSONObject("approval") ?: return null
+            val id = a.opt("id") as? Number ?: return null
+            val t = a.optJSONObject("tool") ?: return null
+            val name = t.str("name")
+            if (name.isEmpty()) return null
+            val hosts = t.optJSONArray("hosts")
+            return ToolInstallApproval(
+                id = id.toInt(),
+                name = name,
+                description = t.str("description"),
+                origin = a.str("origin"),
+                hosts = if (hosts == null) emptyList() else (0 until hosts.length()).mapNotNull { hosts.opt(it) as? String },
+                replaces = (a.opt("replaces") as? Number)?.toInt(),
+                code = t.str("code"),
+            )
+        }
     }
 }
 

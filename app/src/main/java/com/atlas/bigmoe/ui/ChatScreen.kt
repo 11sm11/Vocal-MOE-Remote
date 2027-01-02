@@ -344,6 +344,17 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                 },
                 colors = shellTopBarColors(),
             )
+            chat.writingStatus?.let { status ->
+                Surface(color = tokens.surface2, contentColor = tokens.text, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        status, style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
             Transcript(Modifier.weight(1f))
             WebViewChallengePanel(conversationId = chat.open?.id)
             Composer()

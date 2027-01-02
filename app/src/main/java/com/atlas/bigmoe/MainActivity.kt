@@ -163,4 +163,5 @@ private fun Root() {
             Screen.SETTINGS -> SettingsScreen(m)
         }
     }
+    com.atlas.bigmoe.ui.ToolInstallApprovalDialog(server.serverUp, server.baseUrl)
 }
