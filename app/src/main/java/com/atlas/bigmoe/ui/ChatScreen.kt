@@ -28,12 +28,15 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
@@ -41,6 +44,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -287,34 +291,52 @@ fun ChatScreen(modifier: Modifier = Modifier) {
     ) {
         Column(modifier.fillMaxSize()) {
             TopAppBar(
-                // The open conversation's title, and while it is answered the model writing it, in small words under it.
-                title = { ChatTitle(chat.open?.title, if (chat.running || chat.sending) server.model else null) },
+                // The title slot sits between the menu button and the actions, so the conversation
+                // title and the workspace button below it can't overlap either of them.
+                title = {
+                    LaunchedEffect(server.serverUp) { if (server.serverUp) Chat.refreshWorkspaces() }
+                    val wsName = chat.workspaces.firstOrNull { it.id == chat.workspace }?.label
+                    Column(Modifier.fillMaxWidth().clipToBounds()) {
+                        ChatTitle(chat.open?.title, null)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            val model = if (chat.running || chat.sending) server.model else null
+                            Text(
+                                if (chat.workspace.isEmpty()) "Workspace" else wsName ?: "Workspace",
+                                color = tokens.onShellMuted, style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .widthIn(max = 160.dp)
+                                    .clip(SmallCorner)
+                                    .clickable(role = Role.Button, onClickLabel = "Choose workspace") { showWorkspace = true }
+                                    .padding(vertical = 4.dp),
+                            )
+                            if (model != null) {
+                                Text(model, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = tokens.onShellMuted, modifier = Modifier.weight(1f, fill = false))
+                            }
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, contentDescription = Words.t("conversation.list")) }
                 },
                 actions = {
-                    // The open conversation's workspace, or the one picked for a new chat: tap to pick one.
-                    LaunchedEffect(server.serverUp) { if (server.serverUp) Chat.refreshWorkspaces() }
-                    val wsName = chat.workspaces.firstOrNull { it.id == chat.workspace }?.label
-                    TextButton(
-                        onClick = { showWorkspace = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.widthIn(max = 120.dp),
-                    ) {
-                        Text(
-                            if (chat.workspace.isEmpty()) "Workspace" else wsName ?: "Workspace",
-                            color = tokens.onShellMuted, style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                     // A conversation with a workspace: its files, to download or open on the phone.
                     val wsOpen = chat.open
                     if (wsOpen != null && wsOpen.workspace.isNotEmpty()) {
                         TextButton(onClick = { showFiles = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                            Text("Files", color = tokens.onShellMuted, style = MaterialTheme.typography.labelLarge)
+                            Text("Files", color = tokens.onShellMuted, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     }
-                    ProfileChip(chat.profile, onClick = { showProfile = true }, onShell = true, modifier = Modifier.widthIn(max = 170.dp))
+                    IconButton(onClick = { showProfile = true }) {
+                        Icon(
+                            Icons.Filled.Person,
+                            contentDescription = if (chat.profile.isNotEmpty()) "Chatter: " + chat.profile + ". Switch chatter" else "Switch chatter",
+                        )
+                    }
                     IconButton(onClick = { showSystem = true }) { Icon(Icons.Filled.Info, contentDescription = Words.t("system.show")) }
                     if (chat.open != null) {
                         IconButton(onClick = { Chat.newConversation() }) { Icon(Icons.Filled.Add, contentDescription = Words.t("conversation.new")) }
