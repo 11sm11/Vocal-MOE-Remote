@@ -154,6 +154,13 @@ class Api(private val baseUrl: String, private val apiKey: String) {
         return send("POST", "/api/generated-images/imagine", body, SLOW_MS)
     }
 
+    /** The PC's workspaces: [{id, name, path}]. */
+    fun listWorkspaces(): JSONArray = JSONArray(get("/api/workspaces", QUICK_MS))
+
+    /** Sets conversation [id]'s workspace to [workspaceId], or clears it when null: PATCH {workspace}. */
+    fun setConversationWorkspace(id: String, workspaceId: String?): JSONObject =
+        patchConversation(id, JSONObject().put("workspace", workspaceId ?: JSONObject.NULL))
+
     private fun seg(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     // ── tool approval, code blocks and workspace files (Vocal MOE beta-1.66 and later) ──

@@ -134,6 +134,7 @@ fun ChatScreen(modifier: Modifier = Modifier) {
     }
     var showSystem by remember { mutableStateOf(false) }
     var showFiles by remember { mutableStateOf(false) }
+    var showWorkspace by remember { mutableStateOf(false) }
     var showProfile by remember { mutableStateOf(false) }
     var showMemories by remember { mutableStateOf(false) }
     LaunchedEffect(server.serverUp) { if (server.serverUp) Chat.refreshConversations() }
@@ -292,6 +293,20 @@ fun ChatScreen(modifier: Modifier = Modifier) {
                     IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, contentDescription = Words.t("conversation.list")) }
                 },
                 actions = {
+                    // The open conversation's workspace, or the one picked for a new chat: tap to pick one.
+                    LaunchedEffect(server.serverUp) { if (server.serverUp) Chat.refreshWorkspaces() }
+                    val wsName = chat.workspaces.firstOrNull { it.id == chat.workspace }?.label
+                    TextButton(
+                        onClick = { showWorkspace = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.widthIn(max = 120.dp),
+                    ) {
+                        Text(
+                            if (chat.workspace.isEmpty()) "Workspace" else wsName ?: "Workspace",
+                            color = tokens.onShellMuted, style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     // A conversation with a workspace: its files, to download or open on the phone.
                     val wsOpen = chat.open
                     if (wsOpen != null && wsOpen.workspace.isNotEmpty()) {
@@ -326,6 +341,7 @@ fun ChatScreen(modifier: Modifier = Modifier) {
     if (showMemories) MemoriesDialog(chat.profile) { showMemories = false }
     if (showSystem) SystemPromptDialog(chat.open?.id, chat.system) { showSystem = false }
     chat.open?.let { o -> if (showFiles && o.workspace.isNotEmpty()) WorkspaceFilesDialog(o.id) { showFiles = false } }
+    if (showWorkspace) WorkspacePickerDialog(chat) { showWorkspace = false }
     renaming?.let { c ->
         var title by remember(c.id) { mutableStateOf(c.title) }
         AlertDialog(

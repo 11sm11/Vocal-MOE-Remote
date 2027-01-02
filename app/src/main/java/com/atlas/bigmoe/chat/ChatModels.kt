@@ -114,6 +114,23 @@ data class ConversationSummary(
     }
 }
 
+/** A workspace on the PC: a row of GET /api/workspaces ({id, name, path}). */
+data class Workspace(
+    val id: String,
+    val name: String,
+    val path: String = "",
+) {
+    /** The name shown for it: its name, else its folder's own name. */
+    val label: String get() = name.ifEmpty { path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\') }.ifEmpty { id }
+
+    companion object {
+        fun of(o: JSONObject): Workspace = Workspace(o.optString("id"), o.str("name"), o.str("path"))
+
+        fun list(a: JSONArray?): List<Workspace> =
+            a?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::of) } }.orEmpty().filter { it.id.isNotEmpty() }
+    }
+}
+
 /** A conversation with its items: `GET /api/conversations/<id>`. */
 data class ConversationFull(val summary: ConversationSummary, val items: List<ChatItem>) {
     companion object {

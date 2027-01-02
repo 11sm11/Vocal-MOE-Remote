@@ -42,7 +42,14 @@ data class ChatUi(
     val imagining: Boolean = false,
     /** The /imagine being drawn is an /edit, so the transcript says it is editing. */
     val editing: Boolean = false,
+    /** The PC's workspaces, as last listed. */
+    val workspaces: List<Workspace> = emptyList(),
+    /** The workspace picked for a new chat before its first message makes it; "" for none. */
+    val draftWorkspace: String = "",
 ) {
+    /** The workspace of the open conversation, or of the new chat until its first message: "" for none. */
+    val workspace: String get() = open?.workspace ?: draftWorkspace
+
     /** The system prompt the person set: the open conversation's, else the new chat's. */
     val system get() = open?.system ?: draftSystem
 
@@ -209,11 +216,13 @@ object Chat {
      * thing said, or "Name · ..." when [profile] is who's chatting, with the system prompt [draftSystem]
      * told who is chatting, as Vocal MOE creates its chats. No profile field or header: the server has none.
      */
-    internal fun newConversationBody(prompt: String, draftSystem: String, profile: String): JSONObject {
+    internal fun newConversationBody(prompt: String, draftSystem: String, profile: String, workspace: String = ""): JSONObject {
         val tagged = Profile.taggedTitle(profile, prompt)
         val body = JSONObject().put("title", tagged.ifEmpty { titleFor(prompt) })
         val system = Profile.applyToSystemPrompt(draftSystem, profile)
         if (system.isNotEmpty()) body.put("system", system)
+        // A workspace picked before the first message: the new chat is made in it.
+        if (workspace.isNotEmpty()) body.put("workspace", workspace)
         return body
     }
 
@@ -310,10 +319,11 @@ object Chat {
                 var open = _state.value.open
                 if (open == null) {
                     val who = _state.value.profile
-                    val body = newConversationBody(prompt, _state.value.draftSystem, who)
+                    val body = newConversationBody(prompt, _state.value.draftSystem, who, _state.value.draftWorkspace)
                     open = ConversationSummary.of(api.createConversation(body))
+                    if (open.workspace.isEmpty() && body.has("workspace")) open = open.copy(workspace = body.getString("workspace"))
                     val made = open
-                    _state.update { it.copy(open = made, items = emptyList(), chatImages = emptyList(), draftSystem = "", conversations = listOf(made) + it.conversations.filter { c -> c.id != made.id }) }
+                    _state.update { it.copy(open = made, items = emptyList(), chatImages = emptyList(), draftSystem = "", draftWorkspace = "", conversations = listOf(made) + it.conversations.filter { c -> c.id != made.id }) }
                     profiles?.let { it.setLast(who, made.id); runCatching { it.save() } }
                 }
                 val after = _state.value.items.lastOrNull()?.id.orEmpty()
@@ -358,7 +368,7 @@ object Chat {
         profiles?.let { it.setLast(it.name(), null); runCatching { it.save() } }
         // A new chat starts with the active system prompt (the one last set or loaded from a preset).
         val active = prompts?.active() ?: ""
-        _state.update { it.copy(open = null, items = emptyList(), chatImages = emptyList(), error = null, errorCode = "", draftSystem = active, prefill = null) }
+        _state.update { it.copy(open = null, items = emptyList(), chatImages = emptyList(), error = null, errorCode = "", draftSystem = active, draftWorkspace = "", prefill = null) }
     }
 
     /**
@@ -482,14 +492,14 @@ object Chat {
                     // Who's chatting, as Vocal MOE does it: the title tagged "Name · ..." and the system
                     // prompt told who it is chatting with.
                     val who = _state.value.profile
-                    val body = newConversationBody(prompt, _state.value.draftSystem, who)
+                    val body = newConversationBody(prompt, _state.value.draftSystem, who, _state.value.draftWorkspace)
                     val system = body.optString("system", "")
                     val sentSystem = system
                     open = ConversationSummary.of(api.createConversation(body))
                     // Keep the system prompt that was sent if the answer does not repeat it.
                     if (open.system.isEmpty() && sentSystem.isNotEmpty() && body.has("system")) open = open.copy(system = sentSystem)
                     val made = open
-                    _state.update { it.copy(open = made, items = emptyList(), draftSystem = "", conversations = listOf(made) + it.conversations.filter { c -> c.id != made.id }) }
+                    _state.update { it.copy(open = made, items = emptyList(), draftSystem = "", draftWorkspace = "", conversations = listOf(made) + it.conversations.filter { c -> c.id != made.id }) }
                     profiles?.let { it.setLast(who, made.id); runCatching { it.save() } }
                 }
                 val r = api.sendMessage(open.id, prompt, images, think)
@@ -539,6 +549,43 @@ object Chat {
             catching { Server.api().approval(open.id, item, approve) }
                 .onSuccess { onDone(true) }
                 .onFailure { fail(it); onDone(false) }
+        }
+    }
+
+    /** Lists the PC's workspaces into the state. [onDone] hears why it failed, or null. */
+    fun refreshWorkspaces(onDone: (String?) -> Unit = {}) {
+        scope.launch {
+            catching { Workspace.list(Server.api().listWorkspaces()) }
+                .onSuccess { list -> _state.update { it.copy(workspaces = list) }; onDone(null) }
+                .onFailure { onDone(it.message ?: "Could not list the workspaces.") }
+        }
+    }
+
+    /**
+     * Picks workspace [workspaceId] (null for none) for the open conversation, through
+     * PATCH /api/conversations/<id> {workspace}, or for the new chat until its first message.
+     * [onDone] hears whether it was kept.
+     */
+    fun setWorkspace(workspaceId: String?, onDone: (Boolean) -> Unit = {}) {
+        val id = _state.value.open?.id
+        if (id == null) {
+            _state.update { it.copy(draftWorkspace = workspaceId.orEmpty()) }
+            onDone(true)
+            return
+        }
+        scope.launch {
+            catching { ConversationSummary.of(Server.api().setConversationWorkspace(id, workspaceId)) }.onSuccess { c ->
+                _state.update { s ->
+                    s.copy(
+                        open = if (s.open?.id == id) s.open!!.copy(workspace = c.workspace) else s.open,
+                        conversations = s.conversations.map { if (it.id == id) it.copy(workspace = c.workspace) else it },
+                    )
+                }
+                onDone(true)
+            }.onFailure {
+                fail(it)
+                onDone(false)
+            }
         }
     }
 
